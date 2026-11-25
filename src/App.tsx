@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Globe, PencilLine, Upload, FileText, Loader2, ScanSearch, Sparkles, ListChecks, GitCompareArrows, SlidersHorizontal, Info, Search, X, ArrowRight } from "lucide-react"
+import { ArrowLeft, CircleHelp, Globe, PencilLine, Upload, FileText, Loader2, ScanSearch, Sparkles, ListChecks, GitCompareArrows, SlidersHorizontal, Info, Search, X, ArrowRight } from "lucide-react"
 import { AnimatePresence, MotionConfig, motion } from "motion/react"
 import NumberFlow from "@number-flow/react"
 import { toast } from "sonner"
@@ -24,7 +24,7 @@ import { ModelPicker } from "@/components/app/ModelPicker"
 import { PromptPicker } from "@/components/app/PromptPicker"
 import { DEFAULT_PROMPT, PROMPTS } from "@/lib/prompts"
 import { DetailsDialog, type DetailsTarget } from "@/components/app/DetailsDialog"
-import { manualWork, toUnmatched } from "@/lib/details"
+import { applyPrefilled, manualWork, toUnmatched } from "@/lib/details"
 import type { SourceDetails } from "@/data/types"
 import { looksLikeBib, prepareInput, type InputMode } from "@/lib/referenceInput"
 import { ReferenceFormatHint } from "@/components/app/ReferenceFormatHint"
@@ -44,11 +44,29 @@ const PaperDetailSheet = lazy(() => loadSheet().then((m) => ({ default: m.PaperD
 const CompareView = lazy(() => loadCompare().then((m) => ({ default: m.CompareView })))
 const AdvancedView = lazy(() => loadAdvanced().then((m) => ({ default: m.AdvancedView })))
 const CommandMenu = lazy(() => loadCommand().then((m) => ({ default: m.CommandMenu })))
+// The guide brings the diagram library with it, so it only loads when opened.
+const HowItWorks = lazy(() => import("@/components/app/HowItWorks").then((m) => ({ default: m.HowItWorks })))
 
 const MAX_COMPARE = 5
 type SortKey = "score" | "year" | "citations" | "input"
 
+/** "#how-it-works" shows the guide; anything else the app. */
+function usePage() {
+  const read = () => (window.location.hash === "#how-it-works" ? "how" : "app")
+  const [page, setPage] = useState<"app" | "how">(read)
+  useEffect(() => {
+    const on = () => {
+      setPage(read())
+      window.scrollTo({ top: 0 })
+    }
+    window.addEventListener("hashchange", on)
+    return () => window.removeEventListener("hashchange", on)
+  }, [])
+  return page
+}
+
 export default function App() {
+  const page = usePage()
   const [references, setReferences] = useState("")
   const [inputMode, setInputMode] = useState<InputMode>("text")
   const [context, setContext] = useState("")
@@ -142,7 +160,8 @@ export default function App() {
   const refLines = inputMode === "bib" ? prepared.lines.map((l) => l.slice(0, LOOKUP_LIMITS.reference)) : prepared.lines
   const refCount = refLines.length
   const bibErrors = prepared.errors.filter((e) => !e.warning)
-  const formatProblem = bibErrors.length > 0 || prepared.suspicious.length > 0
+  // the LLM hint is for a list in the wrong format, not for mistakes in a details block
+  const formatProblem = (inputMode === "bib" && bibErrors.length > 0) || prepared.suspicious.length > 0
 
   /** Typing or pasting BibTeX into the text field switches to BibTeX once. */
   function onReferencesChange(text: string) {
@@ -167,14 +186,16 @@ export default function App() {
 
   async function analyze() {
     if (bibErrors.length) {
-      toast.error("Fix the BibTeX errors first", { description: `${bibErrors.length} problem${bibErrors.length === 1 ? "" : "s"}, listed under the references.` })
+      toast.error(inputMode === "bib" ? "Fix the BibTeX errors first" : "Fix the details blocks first", { description: `${bibErrors.length} problem${bibErrors.length === 1 ? "" : "s"}, listed under the references.` })
       return
     }
     if (refCount > LOOKUP_LIMITS.references) {
       toast.error(`At most ${LOOKUP_LIMITS.references} references per check`, { description: `You pasted ${refCount}. Split the list and check it in parts.` })
       return
     }
-    const tooLong = refLines.findIndex((l) => l.length > LOOKUP_LIMITS.reference)
+    // A "doi:" in a details block goes ahead of the reference, so the lookup finds it by DOI.
+    const sent = refLines.map((l, i) => (prepared.details[i]?.doi ? `https://doi.org/${prepared.details[i]!.doi} ${l}` : l))
+    const tooLong = sent.findIndex((l) => l.length > LOOKUP_LIMITS.reference)
     if (tooLong >= 0) {
       toast.error(`Reference ${tooLong + 1} is longer than ${LOOKUP_LIMITS.reference} characters`, { description: "Put one reference per line, or use BibTeX." })
       return
@@ -185,7 +206,7 @@ export default function App() {
     setSelected([])
     let body: LookupResult | null = null
     try {
-      const res = await fetch("/api/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ references: refLines }) })
+      const res = await fetch("/api/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ references: sent }) })
       body = await res.json()
     } catch {
       body = null
@@ -199,17 +220,21 @@ export default function App() {
     generation.current++
     setAssess({})
     setBatch(null)
-    setWorks(body.works)
-    setUnmatched(body.unmatched)
+    const result = applyPrefilled(body.works, body.unmatched, refLines, prepared.details)
+    setWorks(result.works)
+    setUnmatched(result.unmatched)
     setTab("sources")
-    const count = (r: Unmatched["reason"]) => body.unmatched.filter((u) => u.reason === r).length
+    const fromOpenAlex = result.works.filter((w) => w._sourcecheck.origin === "openalex").length
+    const added = result.works.length - fromOpenAlex
+    const count = (r: Unmatched["reason"]) => result.unmatched.filter((u) => u.reason === r).length
     const throttled = count("openalex_rate_limited") + count("openalex_error")
     const web = count("web_source")
     const possible = count("possible_match")
-    const missing = body.unmatched.length - throttled - web - possible
+    const missing = result.unmatched.length - throttled - web - possible
     const notify = throttled ? toast.warning : toast.success
-    notify(`${body.works.length} of ${refCount} sources found in OpenAlex`, {
+    notify(`${fromOpenAlex} of ${refCount} sources found in OpenAlex`, {
       description: [
+        added ? `${added} added from the details in your input.` : "",
         web ? `${web} web source${web === 1 ? "" : "s"} listed, not assessed.` : "",
         possible ? `${possible} possible match${possible === 1 ? "" : "es"} to check.` : "",
         missing ? `${missing} not found.` : "",
@@ -383,10 +408,20 @@ export default function App() {
               <p className="font-semibold tracking-tight">SourceCheck</p>
               <p className="text-muted-foreground hidden text-xs sm:block">Evaluate the references in your paper</p>
             </div>
+            <a
+              href={page === "how" ? "#" : "#how-it-works"}
+              className={cn(
+                "text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm outline-none focus-visible:ring-[3px]",
+                page === "how" && "text-foreground font-medium"
+              )}
+            >
+              {page === "how" ? <ArrowLeft className="size-4" /> : <CircleHelp className="size-4" />}
+              <span className="hidden sm:inline">{page === "how" ? "Back to SourceCheck" : "How it works"}</span>
+            </a>
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/50 ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-2.5 text-sm whitespace-nowrap shadow-xs transition-colors outline-none focus-visible:ring-[3px] md:w-64"
+              className="bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/50 inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-2.5 text-sm whitespace-nowrap shadow-xs transition-colors outline-none focus-visible:ring-[3px] md:w-64"
             >
               <Search className="size-4" />
               <span className="hidden flex-1 truncate text-left whitespace-nowrap md:inline">Search sources & actions…</span>
@@ -396,7 +431,13 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto grid max-w-[1400px] gap-6 px-4 py-6 lg:grid-cols-[400px_minmax(0,1fr)]">
+        {page === "how" && (
+          <Suspense fallback={<div className="mx-auto max-w-3xl px-4 py-10"><ViewFallback /></div>}>
+            <HowItWorks />
+          </Suspense>
+        )}
+        {/* kept mounted while the guide is open, so nothing you entered is lost */}
+        <main className={cn("mx-auto grid max-w-[1400px] gap-6 px-4 py-6 lg:grid-cols-[400px_minmax(0,1fr)]", page === "how" && "hidden")}>
           {/* ---------- INPUT ---------- */}
           <aside className="flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start">
             <Card className="relative gap-4 overflow-hidden shadow-sm">

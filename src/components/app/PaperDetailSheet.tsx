@@ -11,7 +11,7 @@ import { Separator } from "@/components/ui/separator"
 import { Button } from "@/components/ui/button"
 import { METRICS, formatAuthors, type ScoredWork } from "@/lib/scoring"
 import type { AssessState } from "@/lib/assessClient"
-import { ScoreBadge, TrafficLight, signalLabel } from "./TrafficLight"
+import { TrafficLight, signalLabel } from "./TrafficLight"
 import { FlagBadges } from "./FlagBadges"
 import { AiAssessment } from "./AiAssessment"
 
@@ -171,12 +171,7 @@ function Detail({ item, context, state, problem, onAssess, onEditDetails }: { it
 
       <div className="flex flex-col gap-5 px-4 pb-8">
         <div className="flex flex-wrap items-center gap-3">
-          {item.overall != null && item.signal && (
-            <>
-              <ScoreBadge score={item.overall} signal={item.signal} size="lg" />
-              <span className="text-sm font-medium">{signalLabel(item.signal)}</span>
-            </>
-          )}
+          {item.signal && <span className="text-sm font-medium">{signalLabel(item.signal)}</span>}
           <FlagBadges flags={item.flags} />
         </div>
 

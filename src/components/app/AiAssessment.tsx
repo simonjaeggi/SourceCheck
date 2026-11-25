@@ -1,4 +1,6 @@
-import { AlertTriangle, Loader2, RotateCcw, Sparkles } from "lucide-react"
+import { useState } from "react"
+import { AlertTriangle, ListTodo, Loader2, RotateCcw, Sparkles } from "lucide-react"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
@@ -7,6 +9,7 @@ import type { AssessState } from "@/lib/assessClient"
 import { CRITERIA, RATING_LABELS, VERDICT_LABELS, type AssessmentResponse, type Rating, type Verdict } from "@/lib/assessment"
 import { DevPanel } from "./DevPanel"
 import { PaperRadar } from "./PaperRadar"
+import { MeanScore } from "./TrafficLight"
 
 const RATING_TONE: Record<Rating, string> = {
   very_good: "text-emerald-700 dark:text-emerald-400",
@@ -18,10 +21,11 @@ const RATING_TONE: Record<Rating, string> = {
   no_rating: "text-muted-foreground",
 }
 
-export const VERDICT_TONE: Record<Verdict, string> = {
-  suitable: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100",
-  usable_with_reservations: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100",
-  not_usable: "border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100",
+/** Verdict colour as text only, matching the criterion ratings in the same table. */
+const VERDICT_TEXT: Record<Verdict, string> = {
+  suitable: "text-emerald-700 dark:text-emerald-400",
+  usable_with_reservations: "text-amber-700 dark:text-amber-400",
+  not_usable: "text-red-700 dark:text-red-400",
 }
 
 /**
@@ -100,19 +104,58 @@ export function AiAssessment({
   )
 }
 
+/**
+ * The AI's advice as a checklist at the top of the assessment, so it is not missed. Ticks are
+ * only a working aid in this panel; they are not saved and reset when the source is assessed again.
+ */
+function NextSteps({ advice }: { advice: string[] }) {
+  const [done, setDone] = useState<boolean[]>(() => advice.map(() => false))
+  if (!advice.length) return null
+  const left = done.filter((d) => !d).length
+  return (
+    <section className="border-primary/30 bg-[color-mix(in_oklch,var(--primary)_7%,var(--card))] rounded-lg border px-3.5 py-3">
+      <div className="mb-2 flex items-center gap-2">
+        <ListTodo className="text-primary size-4" />
+        <h4 className="text-sm font-semibold">What to do next</h4>
+        <span className="text-muted-foreground ml-auto text-xs tabular-nums">
+          {left === 0 ? "all done" : `${left} of ${advice.length} open`}
+        </span>
+      </div>
+      <ol className="flex flex-col gap-2">
+        {advice.map((r, i) => (
+          <li key={i}>
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm leading-snug">
+              <Checkbox
+                checked={done[i]}
+                onCheckedChange={(c) => setDone((d) => d.map((x, j) => (j === i ? c === true : x)))}
+                className="mt-0.5"
+                aria-label={`Step ${i + 1} done`}
+              />
+              <span className={cn("flex-1", done[i] && "text-muted-foreground line-through")}>
+                <span className="text-muted-foreground mr-1 tabular-nums">{i + 1}.</span>
+                {r}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
 function AssessmentView({ item, assessment: a }: { item: ScoredWork; assessment: AssessmentResponse }) {
   return (
     <div className="flex flex-col gap-4">
-      <div className={cn("rounded-md border px-3 py-2 text-sm", VERDICT_TONE[a.overall])}>
-        <p className="font-semibold">{VERDICT_LABELS[a.overall]}</p>
-        <ul className="mt-1 list-disc pl-5">
-          {a.decisive_reasons.map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
-        </ul>
-      </div>
+      <NextSteps key={a.advice.join("\n")} advice={a.advice} />
 
-      <PaperRadar items={[item]} height={260} />
+      {/* the score sits with the chart it summarises, not with the verdict */}
+      <div className="flex flex-col items-center gap-2 sm:flex-row sm:gap-4">
+        <div className="w-full min-w-0 flex-1">
+          {/* short criterion names: next to the score the full names get clipped; the table below has them */}
+          <PaperRadar items={[item]} height={260} compact />
+        </div>
+        {item.overall != null && <MeanScore score={item.overall} className="sm:pr-2" />}
+      </div>
 
       <Table>
         <TableHeader>
@@ -136,17 +179,21 @@ function AssessmentView({ item, assessment: a }: { item: ScoredWork; assessment:
               </TableRow>
             )
           })}
+          {/* the overall verdict closes the table, as the overall rating closes the expert form */}
+          <TableRow className="border-t-2 hover:bg-transparent">
+            <TableCell className="align-top font-semibold whitespace-normal">Overall</TableCell>
+            <TableCell className={cn("align-top font-semibold whitespace-normal", VERDICT_TEXT[a.overall])}>{VERDICT_LABELS[a.overall]}</TableCell>
+            <TableCell className="text-muted-foreground align-top text-xs whitespace-normal">
+              {/* plain sentences like the other reasons in this table; each decisive reason on its own line */}
+              <div className="flex flex-col gap-1.5">
+                {a.decisive_reasons.map((r, i) => (
+                  <p key={i}>{r}</p>
+                ))}
+              </div>
+            </TableCell>
+          </TableRow>
         </TableBody>
       </Table>
-
-      <div className="text-sm">
-        <p className="mb-1 font-semibold">What to do</p>
-        <ul className="list-disc pl-5">
-          {a.advice.map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
-        </ul>
-      </div>
     </div>
   )
 }

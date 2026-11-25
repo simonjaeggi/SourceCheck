@@ -102,3 +102,49 @@ export function guessTitle(u: Unmatched): string {
   if (/\(n\.d\.\)\.\s*(.+?)\.(\s|$)/.test(ref)) return ref.match(/\(n\.d\.\)\.\s*(.+?)\.(\s|$)/)![1]
   return ""
 }
+
+/** "-" as a value: leave this fact out of what the AI gets (e.g. an OpenAlex abstract the experts did not have). */
+export const OMIT = "-"
+
+/**
+ * After the lookup: restores each reference as you wrote it (a "doi:" line was sent ahead of
+ * it), and applies the details blocks from the input. A found source keeps OpenAlex's record
+ * with your details on top; one OpenAlex does not have becomes a manual source.
+ */
+export function applyPrefilled(
+  works: OpenAlexWork[],
+  unmatched: Unmatched[],
+  references: string[],
+  prefilled: ((SourceDetails & { doi?: string }) | null)[]
+): { works: OpenAlexWork[]; unmatched: Unmatched[] } {
+  const detailsOf = (i: number | undefined) => {
+    const p = i == null ? null : prefilled[i]
+    if (!p) return { doi: undefined, details: null }
+    const { doi, ...rest } = p
+    return { doi, details: cleanDetails(rest) }
+  }
+  const outWorks = works.map((w) => {
+    const i = w._sourcecheck.input_index
+    const { doi, details } = detailsOf(i)
+    const match = w._sourcecheck.match
+    return {
+      ...w,
+      _sourcecheck: {
+        ...w._sourcecheck,
+        raw_reference: i != null ? references[i] ?? w._sourcecheck.raw_reference : w._sourcecheck.raw_reference,
+        ...(details ? { details } : {}),
+        // found through the DOI you gave: shown as "DOI added by you"
+        ...(doi && match?.method === "doi" ? { match: { ...match, confidence: "confirmed" as const } } : {}),
+      },
+    }
+  })
+  const outUnmatched: Unmatched[] = []
+  for (const u0 of unmatched) {
+    const u = { ...u0, reference: references[u0.index] ?? u0.reference }
+    const { details } = detailsOf(u.index)
+    if (details && Object.keys(details).some((k) => k !== "title")) {
+      outWorks.push(manualWork(u, { ...details, title: details.title || guessTitle(u) || u.reference.slice(0, 120) }))
+    } else outUnmatched.push(u)
+  }
+  return { works: outWorks, unmatched: outUnmatched }
+}

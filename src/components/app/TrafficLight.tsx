@@ -38,3 +38,20 @@ export function ScoreBadge({ score, signal, size = "md" }: { score: number; sign
     </div>
   )
 }
+
+/**
+ * The mean of the rated criteria, deliberately without colour: it is a different measure
+ * from the traffic light (the AI's overall verdict), so it must not look like part of it.
+ */
+export function MeanScore({ score, className }: { score: number; className?: string }) {
+  return (
+    <div className={cn("flex flex-col items-center text-center", className)}>
+      <div className="flex items-baseline tabular-nums">
+        <NumberFlow locales="en-US" value={score} format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }} className="text-3xl font-semibold" />
+        <span className="text-muted-foreground ml-0.5 text-sm">/10</span>
+      </div>
+      <p className="text-muted-foreground max-w-32 text-[11px] leading-snug">mean of the rated criteria</p>
+    </div>
+  )
+}
+

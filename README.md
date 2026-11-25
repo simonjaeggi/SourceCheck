@@ -79,3 +79,18 @@ Sources OpenAlex does not have (not found, or web sources) have an **Add details
 
 Found sources have **Edit details** in their detail sheet. A filled field replaces OpenAlex's value for that fact; for example, how the source is used or the venue metric (OpenAlex has neither), or a citation count as of a fixed date. Changing details clears that source's earlier assessment. Exports record `origin` and `details` for every paper.
 
+### Details in the text input
+
+In text mode, a reference can carry its details on the lines right under it. Only an exact `::: details` line opens a block and only `:::` closes it, so ordinary references never trigger it:
+
+    Felten, E., Raj, M., & Seamans, R. (2021). Occupational, industry, and geographic exposure … Strategic Management Journal, 42(12), 2195-2217.
+    ::: details
+    use: Methodological basis of the entire thesis …
+    venue metric: SJR 2025: 10.15, Q1
+    citations: 744
+    doi: 10.1002/smj.3286
+    abstract: -
+    :::
+
+Keys: title, use, type, venue, authors, year, peer review, venue metric, citations, link, abstract, doi (spaces, dashes and underscores are interchangeable). `doi` looks the source up by that DOI; `-` leaves a fact out of what the AI gets (here, the OpenAlex abstract the experts did not see). After "Analyze sources", found sources get the details on top of OpenAlex; sources OpenAlex does not have become "Added by you". Unknown keys, unclosed blocks and blocks without a reference are listed with their line number and block the analysis. The gold-standard examples use this to load every fact from the expert form.
+

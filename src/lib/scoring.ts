@@ -79,14 +79,16 @@ export function scoreWork(work: OpenAlexWork, assessment: AssessmentResponse | n
   }
 
   // Your details replace OpenAlex's fact where you filled them in.
-  const d = work._sourcecheck.details
+  const raw = work._sourcecheck.details
+  // "-" means: left out on purpose
+  const d = raw && (Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v === "-" ? "left out" : v])) as typeof raw)
   if (d) {
     if (d.year) facts.currency = `${d.year} (your details)`
     if (d.authors) facts.authority = `${d.authors} (your details)`
     if (d.venue || d.peer_review || d.venue_metric) facts.venue = [d.venue ?? facts.venue, d.peer_review && `peer review: ${d.peer_review}`, d.venue_metric].filter(Boolean).join(", ") + " (your details)"
     if (d.citations) facts.reception = `${d.citations} (your details)`
-    if (d.abstract) facts.evidence = facts.relevance = "your abstract"
-    if (d.use) facts.relevance = `your note on how it is used, ${facts.relevance}`
+    if (d.abstract) facts.evidence = facts.relevance = d.abstract === "left out" ? "abstract left out" : "your abstract"
+    if (d.use && d.use !== "left out") facts.relevance = `your note on how it is used, ${facts.relevance}`
     if (d.link) facts.retrievability = `link: ${d.link} (your details)`
   }
 
@@ -100,7 +102,7 @@ export function scoreWork(work: OpenAlexWork, assessment: AssessmentResponse | n
   if (!work.doi) flags.push({ label: "No DOI", tone: "warn" })
   if (work._sourcecheck.match?.confidence === "uncertain") flags.push({ label: "Check match", tone: "warn" })
   if (work._sourcecheck.match?.confidence === "confirmed") flags.push({ label: work._sourcecheck.match.method === "doi" ? "DOI added by you" : "Match confirmed", tone: "neutral" })
-  if (work._sourcecheck.details) flags.push({ label: "Details edited", tone: "neutral" })
+  if (work._sourcecheck.details) flags.push({ label: "Details added", tone: "neutral" })
 
   return { work, assessment, metrics, overall, signal, facts, peerReviewed, flags }
 }

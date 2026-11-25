@@ -5,7 +5,8 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { latexToText, looksLikeBib, parseBib, splitNames, toReference } from "../src/lib/bibtex"
-import { prepareInput, suspiciousLines } from "../src/lib/referenceInput"
+import { parseDetailBlocks, prepareInput, suspiciousLines } from "../src/lib/referenceInput"
+import { GOLD_THESIS_A_REFERENCES, GOLD_THESIS_B_REFERENCES } from "../src/data/example"
 import { extractDoi, extractYear, isWebSource, parseTitle } from "../server/openalex"
 
 const GOOD = `% my library
@@ -115,6 +116,47 @@ const tests: [string, () => void][] = [
   ["text mode: the real 56-reference list has no suspicious lines", () => {
     const text = readFileSync(new URL("./fixtures/web-heavy-references.txt", import.meta.url), "utf8")
     assert.deepEqual(prepareInput(text, "text").suspicious, [])
+  }],
+  ["details blocks: attached to the reference above, keys normalised, DOI cleaned", () => {
+    const r = parseDetailBlocks(`Ref one (2020). A title.
+::: details
+use: Background, p. 3
+Venue Metric: SJR 2025: 0.43
+peer-review: no
+doi: https://doi.org/10.1126/science.adj0998
+abstract: -
+:::
+
+Ref two (2021). Another title.`)
+    assert.deepEqual(r.errors, [])
+    assert.deepEqual(r.lines, ["Ref one (2020). A title.", "Ref two (2021). Another title."])
+    assert.deepEqual(r.details, [{ use: "Background, p. 3", venue_metric: "SJR 2025: 0.43", peer_review: "no", doi: "10.1126/science.adj0998", abstract: "-" }, null])
+  }],
+  ["details blocks: cannot start by accident, and mistakes name the line", () => {
+    // ":::" alone, or text that merely mentions details, is not a block
+    assert.deepEqual(parseDetailBlocks("A ref: details (2020).\nAnother ::: details ref (2021).").lines.length, 2)
+    const e = (t: string) => parseDetailBlocks(t).errors.map((x) => `${x.line}: ${x.message}`)
+    assert.deepEqual(e("::: details\nuse: x\n:::"), ["1: a details block must come right after its reference"])
+    assert.deepEqual(e("Ref (2020).\n::: details\nuse: x"), ['2: the details block is not closed with ":::"'])
+    assert.deepEqual(e("Ref (2020).\n::: details\ncolour: red\n:::"), ['3: details: unknown key "colour" (keys: title, use, type, venue, authors, year, peer review, venue metric, citations, link, abstract, doi)'])
+    assert.deepEqual(e("Ref (2020).\n::: details\njust text\n:::"), ['3: details: expected "key: value"'])
+    assert.deepEqual(e("Ref (2020).\n::: details\ndoi: not-a-doi\n:::"), ['2: details: "not-a-doi" is not a DOI (10.xxxx/…)'])
+    assert.deepEqual(e("Ref (2020).\n:::"), ['2: ":::" without an opening "::: details"'])
+    assert.deepEqual(e("Ref (2020).\n::: details\nuse: a\n:::\n::: details\nuse: b\n:::"), ["5: this reference already has a details block"])
+    assert.ok(parseDetailBlocks("Ref (2020).\n::: details\nuse: a\nuse: b\n:::").errors[0].warning, "a repeated key is a warning")
+  }],
+  ["gold-standard examples: 5 references each, every one with the form's details", () => {
+    for (const text of [GOLD_THESIS_A_REFERENCES, GOLD_THESIS_B_REFERENCES]) {
+      const p = prepareInput(text, "text")
+      assert.deepEqual(p.errors, [])
+      assert.deepEqual(p.suspicious, [])
+      assert.equal(p.lines.length, 5)
+      for (const d of p.details) for (const k of ["use", "source_type", "venue", "authors", "peer_review", "venue_metric", "citations", "link"]) assert.ok(d?.[k as keyof typeof d], `${k} given`)
+    }
+    const b = prepareInput(GOLD_THESIS_B_REFERENCES, "text").details
+    assert.equal(b[0]?.doi, "10.1002/smj.3286")
+    assert.equal(b[3]?.doi, "10.1126/science.adj0998")
+    assert.equal(b[2]?.title, "What Are The Different Roles Available In Private Banking?")
   }],
   ["text mode: wrapped references are spotted", () => {
     assert.deepEqual(suspiciousLines(["[1] A. Author, “A long title that goes", "on over two lines,” Journal, 2020.", "[2] B. Author, “Other,” 2021."]), [2])

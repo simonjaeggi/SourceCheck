@@ -9,7 +9,7 @@ import { OpenAlexError, extractAccessedYear, extractDoi, extractTitle, extractYe
 import { checkRateLimit } from "../server/rateLimit"
 import { scoreWork } from "../src/lib/scoring"
 import { buildRequest } from "../src/lib/assessClient"
-import { cleanDetails, guessTitle, manualWork, toUnmatched } from "../src/lib/details"
+import { applyPrefilled, cleanDetails, guessTitle, manualWork, toUnmatched } from "../src/lib/details"
 import { paperRecord, stats, testRunCsv, testRunExport, testRunSummaryCsv, type RunResult } from "../src/lib/exportData"
 
 const APA = "Zamfirescu-Pereira, J. D., et al. (2023). Why Johnny can't prompt: How non-AI experts try (and fail) to design LLM prompts. CHI '23."
@@ -252,7 +252,7 @@ const tests: [string, () => Promise<void> | void][] = [
     assert.equal(after.citations, "14 (OpenAlex, 10 Nov 2026)")
     assert.equal(after.venue, before.venue, "an empty field keeps OpenAlex's value")
     assert.equal(after.authors, before.authors)
-    assert.equal(scoreWork(edited).flags.some((f) => f.label === "Details edited"), true)
+    assert.equal(scoreWork(edited).flags.some((f) => f.label === "Details added"), true)
     assert.equal(cleanDetails({ venue: " ", year: "" }), null)
     // "How the source is used" goes to the AI as use_of_source, not as a fact
     assert.equal(buildRequest(w, "ctx").use_of_source, undefined)
@@ -280,6 +280,33 @@ const tests: [string, () => Promise<void> | void][] = [
     assert.equal(rec.origin, "manual")
     assert.equal(rec.openalex, null)
     assert.equal(rec.details?.peer_review, "no")
+  }],
+  ["prefilled details: found sources get them, others become manual sources, references are restored", async () => {
+    const s = stub({ doi: [raw({ id: "W-sci", doi: "https://doi.org/10.1126/science.adj0998", display_name: "GPTs are GPTs: Labor market impact potential of LLMs", publication_year: 2024 })] })
+    const ELOUNDOU = "Eloundou, T., et al. (2024). GPTs are GPTs: An Early Look at the Labor Market Impact Potential of Large LanguageModels. Science, 384(6702)."
+    const REPORT = "Swiss Banking Association and The Boston Consulting Group. (2011). Banking im Wandel. Basel."
+    const refs = [ELOUNDOU, REPORT]
+    // the app sends the DOI ahead of the reference
+    const r = await lookupReferences([`https://doi.org/10.1126/science.adj0998 ${ELOUNDOU}`, REPORT], s.fn)
+    const out = applyPrefilled(r.works, r.unmatched, refs, [
+      { doi: "10.1126/science.adj0998", use: "Literature review", venue_metric: "SJR 2025: 10.95, Q1", abstract: "-" },
+      { use: "Background on concierge services", source_type: "Study", year: "2011" },
+    ])
+    assert.equal(out.unmatched.length, 0)
+    const [sci, report] = out.works
+    assert.equal(sci._sourcecheck.raw_reference, ELOUNDOU, "the DOI prefix is gone again")
+    assert.equal(sci._sourcecheck.match?.confidence, "confirmed")
+    assert.deepEqual(sci._sourcecheck.details, { use: "Literature review", venue_metric: "SJR 2025: 10.95, Q1", abstract: "-" })
+    const req = buildRequest(sci, "ctx")
+    assert.equal(req.use_of_source, "Literature review")
+    assert.equal(req.facts.venue_metric, "SJR 2025: 10.95, Q1")
+    assert.equal(req.facts.abstract, undefined, "abstract: - leaves the abstract out")
+    assert.equal(report._sourcecheck.origin, "manual")
+    assert.equal(report.display_name, "Banking im Wandel", "title guessed from the reference")
+    assert.equal(report._sourcecheck.input_index, 1)
+    // without details, an unmatched reference stays unmatched
+    const plain = applyPrefilled([], r.unmatched, refs, [null, null])
+    assert.equal(plain.unmatched.length, 1)
   }],
   ["details: titles are suggested from IEEE, APA and n.d. references", () => {
     assert.equal(guessTitle({ reference: '[8] "Docker image pull," Docker Documentation.', index: 0, reason: "web_source" }), "Docker image pull")

@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import { formatAuthors, SERIES_COLORS, type ScoredWork } from "@/lib/scoring"
-import { ScoreBadge, TrafficLight } from "./TrafficLight"
+import { TrafficLight } from "./TrafficLight"
 import { FlagBadges } from "./FlagBadges"
 import type { Unmatched } from "@/lib/lookup"
 
@@ -149,13 +149,12 @@ function WebRow({ source, i, onAddDetails }: { source: Unmatched; i: number; onA
   )
 }
 
-/** Right side of a row: the AI's light and score once assessed, otherwise the trigger. */
+/** Right side of a row: the AI's verdict as a light once assessed, otherwise the trigger. The score is only in the detail panel. */
 function AssessCell({ item, state, onAssess, problem }: { item: ScoredWork; state: AssessState | undefined; onAssess: () => void; problem: string | null }) {
   if (state?.status === "done" && item.signal)
     return (
-      <div className="flex items-center gap-3">
+      <div className="flex w-[7.5rem] justify-center">
         <TrafficLight signal={item.signal} />
-        {item.overall != null && <ScoreBadge score={item.overall} signal={item.signal} />}
       </div>
     )
   if (state?.status === "loading")

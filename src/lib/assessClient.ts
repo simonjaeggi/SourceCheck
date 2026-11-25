@@ -39,12 +39,17 @@ export function buildRequest(w: OpenAlexWork, context: string): AssessmentReques
   const base = w._sourcecheck.origin === "manual" ? manualFacts() : openAlexFacts(w)
   // Your details replace the OpenAlex value fact by fact; empty fields keep it.
   const facts: AssessmentRequest["facts"] = { ...base }
-  for (const k of ["source_type", "venue", "authors", "year", "peer_review", "venue_metric", "citations", "link"] as const) if (details[k]) facts[k] = cut(details[k]!)
-  if (details.abstract) facts.abstract = details.abstract.slice(0, LIMITS.abstract)
+  // "-" leaves the fact out altogether (e.g. an abstract the experts did not see).
+  for (const k of ["source_type", "venue", "authors", "year", "peer_review", "venue_metric", "citations", "link"] as const) {
+    if (details[k] === "-") delete facts[k]
+    else if (details[k]) facts[k] = cut(details[k]!)
+  }
+  if (details.abstract === "-") delete facts.abstract
+  else if (details.abstract) facts.abstract = details.abstract.slice(0, LIMITS.abstract)
   return {
     thesis_context: context.trim(),
     // where and for which statement the thesis cites it; without it, the AI judges against the thesis context
-    ...(details.use ? { use_of_source: details.use.slice(0, LIMITS.useOfSource) } : {}),
+    ...(details.use && details.use !== "-" ? { use_of_source: details.use.slice(0, LIMITS.useOfSource) } : {}),
     reference: w._sourcecheck.raw_reference.slice(0, LIMITS.reference),
     facts,
     language: "en",
