@@ -24,6 +24,7 @@ import { ModelPicker } from "@/components/app/ModelPicker"
 import { PromptPicker } from "@/components/app/PromptPicker"
 import { DEFAULT_PROMPT, PROMPTS } from "@/lib/prompts"
 import { DetailsDialog, type DetailsTarget } from "@/components/app/DetailsDialog"
+import { IntroWizard } from "@/components/app/IntroWizard"
 import { applyPrefilled, manualWork, toUnmatched } from "@/lib/details"
 import type { SourceDetails } from "@/data/types"
 import { looksLikeBib, prepareInput, type InputMode } from "@/lib/referenceInput"
@@ -409,6 +410,7 @@ export default function App() {
               <p className="text-muted-foreground hidden text-xs sm:block">Evaluate the references in your paper</p>
             </div>
             <a
+              data-tour="how"
               href={page === "how" ? "#" : "#how-it-works"}
               className={cn(
                 "text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm outline-none focus-visible:ring-[3px]",
@@ -447,7 +449,7 @@ export default function App() {
                 <CardDescription>Paste your reference list and some context about your paper.</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2" data-tour="references">
                   <div className="flex items-center gap-2">
                     <Label htmlFor="refs">References</Label>
                     <div role="radiogroup" aria-label="Reference format" className="bg-muted inline-flex rounded-md p-0.5 text-xs">
@@ -501,7 +503,7 @@ export default function App() {
                   )}
                   <ReferenceFormatHint emphasize={formatProblem} references={references} />
                 </div>
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2" data-tour="context">
                   <Label htmlFor="ctx">Context <span className="text-muted-foreground font-normal">(abstract, research question)</span></Label>
                   <Textarea
                     id="ctx"
@@ -512,7 +514,7 @@ export default function App() {
                     className="field-sizing-fixed h-36 resize-y text-sm"
                   />
                 </div>
-                <Button onClick={analyze} disabled={loading || !refCount || bibErrors.length > 0} size="lg" className="group relative">
+                <Button data-tour="analyze" onClick={analyze} disabled={loading || !refCount || bibErrors.length > 0} size="lg" className="group relative">
                   {loading ? <Loader2 className="animate-spin" /> : <ScanSearch className="transition-transform group-hover:scale-110" />}
                   {loading ? "Checking sources…" : "Analyze sources"}
                   {!loading && <Kbd className="bg-primary-foreground/15 text-primary-foreground/80 absolute right-3 hidden sm:inline-flex">⌘↵</Kbd>}
@@ -532,7 +534,7 @@ export default function App() {
           </aside>
 
           {/* ---------- OUTPUT ---------- */}
-          <section className="min-w-0">
+          <section className="min-w-0" data-tour="results">
             <Tabs value={tab} onValueChange={setTab} className="gap-4">
               <div className="flex flex-wrap items-center gap-3">
                 <TabsList>
@@ -547,7 +549,7 @@ export default function App() {
                       )}
                     </AnimatePresence>
                   </TabsTrigger>
-                  <TabsTrigger value="advanced"><SlidersHorizontal />Advanced</TabsTrigger>
+                  <TabsTrigger value="advanced" data-tour="advanced"><SlidersHorizontal />Advanced</TabsTrigger>
                 </TabsList>
                 <span className="text-muted-foreground ml-auto hidden items-center gap-1.5 text-xs lg:flex">
                   Press <Kbd>⌘K</Kbd> to jump to any source
@@ -725,6 +727,7 @@ export default function App() {
               onEditDetails={(it) => setDetailsTarget({ kind: "work", work: it.work })}
             />
           )}
+          <IntroWizard />
           <DetailsDialog target={detailsTarget} onClose={() => setDetailsTarget(null)} onSave={saveDetails} onRemove={removeDetails} onDoiFound={addFromDoi} />
           {cmdUsed && (
         <CommandMenu

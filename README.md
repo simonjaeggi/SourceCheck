@@ -94,3 +94,7 @@ In text mode, a reference can carry its details on the lines right under it. Onl
 
 Keys: title, use, type, venue, authors, year, peer review, venue metric, citations, link, abstract, doi (spaces, dashes and underscores are interchangeable). `doi` looks the source up by that DOI; `-` leaves a fact out of what the AI gets (here, the OpenAlex abstract the experts did not see). After "Analyze sources", found sources get the details on top of OpenAlex; sources OpenAlex does not have become "Added by you". Unknown keys, unclosed blocks and blocks without a reference are listed with their line number and block the analysis. The gold-standard examples use this to load every fact from the expert form.
 
+## Intro and guide
+
+On the first visit in a browser, a short spotlight tour highlights the main parts of the page one by one (references, thesis context, Analyze, results, Advanced, How it works). It is remembered in localStorage (`sourcecheck-intro-seen`) and can be reopened from **Show the intro** on the How it works page (`#how-it-works`), which explains the matching rules, details and traffic light in diagrams.
+

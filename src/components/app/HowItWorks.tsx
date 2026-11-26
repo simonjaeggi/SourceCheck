@@ -8,6 +8,7 @@ import { ArcherContainer, ArcherElement, type ArcherContainerRef } from "react-a
 import { PencilLine, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { TrafficLight, signalLabel } from "./TrafficLight"
+import { openIntro } from "./IntroWizard"
 
 type Relation = NonNullable<ComponentProps<typeof ArcherElement>["relations"]>[number]
 
@@ -357,6 +358,13 @@ export function HowItWorks() {
         <h1 className="text-2xl font-semibold tracking-tight">How SourceCheck works</h1>
         <p className="text-muted-foreground text-sm leading-relaxed">
           What happens between pasting a reference list and seeing a traffic light, and the rules behind the parts that are easy to misread.
+        </p>
+        <p className="text-sm">
+          New here?{" "}
+          <button type="button" onClick={openIntro} className="text-primary font-medium underline-offset-2 hover:underline">
+            Show the intro
+          </button>{" "}
+          for a quick tour of the main steps.
         </p>
       </header>
 
