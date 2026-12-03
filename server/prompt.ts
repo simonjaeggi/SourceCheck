@@ -1,16 +1,32 @@
 /**
- * PROMPT v2 for the source assessment.
- * Written from the rubric and the expert form v2 only. Per the gold-standard protocol,
- * do not tune it on the gold-standard cases before the first comparison.
+ * The assessment prompts. All are written from the rubric and the expert form v2 only, and
+ * share one core; they differ only in the prompting technique:
+ *   v2.1   reason, then rating (light chain of thought)       — the original prompt
+ *   zs-1   zero-shot: rating, then reason; no reasoning step
+ *   cot-1  chain of thought: a step-by-step analysis first, then reason and rating
+ *   fs-1   few-shot: zs-1 plus three fictional worked examples (server/fewshot.ts)
+ * Per the gold-standard protocol, do not tune them on the gold-standard cases before the first comparison.
  */
-import type { AssessmentRequest } from "../src/lib/assessment.js"
+import type { z } from "zod"
+import {
+  AssessmentResponseSchema,
+  ChainOfThoughtResponseSchema,
+  RatingFirstResponseSchema,
+  type AssessmentRequest,
+  type AssessmentResponse,
+} from "../src/lib/assessment.js"
+import { FEW_SHOT_EXAMPLES } from "./fewshot.js"
 import { DEFAULT_PROMPT, type PromptId } from "../src/lib/prompts.js"
 
 /** The default prompt's id; reported as prompt_version with every assessment. */
 export const PROMPT_VERSION: PromptId = DEFAULT_PROMPT
 
-/** Static, so it can be prompt-cached. Nothing request-specific goes in here. */
-export const SYSTEM_PROMPT = `You assess one source from a student's thesis, the way an experienced thesis supervisor would.
+/**
+ * The shared core of every prompt: what the model receives, how to judge, the scale, the eight
+ * criteria with their anchors (expert form v2) and the overall rating. Static, so it can be
+ * prompt-cached. Nothing request-specific goes in here. The prompts differ only after it.
+ */
+const CORE = `You assess one source from a student's thesis, the way an experienced thesis supervisor would.
 
 # What you receive
 The user message contains one case inside <case> tags, as JSON:
@@ -92,14 +108,53 @@ The anchors below describe very_good, rather_good, rather_weak and very_weak. "g
 - suitable: the source can stand in the thesis as it is for this use.
 - usable_with_reservations: only partly suitable, for example only as background, only with qualification, or only together with a stronger source.
 - not_usable: the source should be replaced or removed.
-The overall rating is your judgement as a supervisor, not an average. One decisive weakness (for example the source has no connection to the research question, or a promotional page serves as a definition) can make a source not usable even if other criteria are fine.
+The overall rating is your judgement as a supervisor, not an average. One decisive weakness (for example the source has no connection to the research question, or a promotional page serves as a definition) can make a source not usable even if other criteria are fine.`
 
-# Output
+/** v2.1: reason first, then rating (a light chain of thought without a separate analysis). */
+const V21_OUTPUT = `# Output
 Return one JSON object that matches the schema, and nothing else.
 - criteria.<key>.reason: one or two sentences, at most 300 characters, naming the facts from the case that the rating rests on. Write the reason first, then choose the rating that follows from it.
 - decisive_reasons: 1 to 4 short bullet points on what decided the overall rating.
 - advice: 1 to 3 short, concrete bullet points on what the student should do (for example cite the peer-reviewed version, add a stronger source, fix the reference).
 - Write all text in the language given in the case.`
+
+export const SYSTEM_PROMPT = `${CORE}\n\n${V21_OUTPUT}`
+
+const OUTPUT_TAIL = `- decisive_reasons: 1 to 4 short bullet points on what decided the overall rating.
+- advice: 1 to 3 short, concrete bullet points on what the student should do (for example cite the peer-reviewed version, add a stronger source, fix the reference).
+- Write all text in the language given in the case.`
+
+/** Zero-shot (and few-shot): rating first, then a reason that justifies it; no reasoning step. */
+const RATING_FIRST_OUTPUT = `# Output
+Return one JSON object that matches the schema, and nothing else.
+- criteria.<key>.rating: the level for this criterion.
+- criteria.<key>.reason: one or two sentences, at most 300 characters, naming the facts from the case that the rating rests on.
+${OUTPUT_TAIL}`
+
+/** Chain of thought: an explicit step-by-step analysis before any rating. */
+const COT_OUTPUT = `# How to work
+Think the case through step by step before you rate anything, and write this reasoning into the field "analysis":
+1. What does the thesis ask, and, if use_of_source is given, for which statement is the source cited?
+2. Which facts does the case give about the source, and which are missing?
+3. Go through the eight criteria one by one. For each, compare the facts with the anchors, decide which level they fit, and say why; or say which information is missing for a rating.
+4. Weigh the criteria for this use and decide the overall rating. Name the strength or weakness that decides it.
+Only then fill in the ratings. They must follow from your analysis; if you change your mind, say so in the analysis.
+
+# Output
+Return one JSON object that matches the schema, and nothing else.
+- analysis: your step-by-step reasoning as described above, plain text, at most 2,500 characters.
+- criteria.<key>.reason: one or two sentences, at most 300 characters, summing up the facts from the case that the rating rests on.
+- criteria.<key>.rating: the level that follows from the reason and your analysis.
+${OUTPUT_TAIL}`
+
+/** Few-shot: the zero-shot prompt plus the worked examples in server/fewshot.ts. */
+const EXAMPLES_BLOCK = [
+  "# Examples",
+  "The three examples below are fictional. They show the answer format and how strictly the rubric is applied. Do not reuse their facts; assess the case in the user message on its own facts.",
+  ...FEW_SHOT_EXAMPLES.map(
+    (e, i) => `## Example ${i + 1}: ${e.title}\n<case>\n${JSON.stringify(e.case, null, 2)}\n</case>\n\nAnswer:\n${JSON.stringify(e.answer, null, 2)}`
+  ),
+].join("\n\n")
 
 /**
  * Builds the user message. Angle brackets in user text are escaped so the
@@ -121,11 +176,36 @@ ${issues}
 Return the complete corrected JSON object, and nothing else. Keep your assessment unless a problem forces a change.`
 }
 
-/**
- * System prompt per selectable id (see src/lib/prompts.ts). Server-side only: the client
- * picks an id, and an unknown id is rejected before any model call.
- */
-export const PROMPT_TEXTS: Record<PromptId, string> = {
-  "v2.1": SYSTEM_PROMPT,
+/** What a prompt sends and how its answer is read. The result is always an AssessmentResponse. */
+export type PromptSpec = {
+  system: string
+  /** answer format sent as the strict JSON schema, and checked on return */
+  schema: z.ZodType
+  /** converts a valid answer to the common result, keeping the analysis if there is one */
+  toResult: (answer: any) => { assessment: AssessmentResponse; analysis?: string }
+  /** output token limit for one call (hidden reasoning included); default MAX_TOKENS in assess.ts */
+  maxTokens?: number
 }
 
+const asIs = (answer: AssessmentResponse) => ({ assessment: answer })
+
+/**
+ * Every selectable prompt (see src/lib/prompts.ts). Server-side only: the client picks an id,
+ * and an unknown id is rejected before any model call. All share CORE; only the technique differs.
+ */
+export const PROMPT_SPECS: Record<PromptId, PromptSpec> = {
+  "v2.1": { system: SYSTEM_PROMPT, schema: AssessmentResponseSchema, toResult: asIs },
+  "zs-1": { system: `${CORE}\n\n${RATING_FIRST_OUTPUT}`, schema: RatingFirstResponseSchema, toResult: asIs },
+  "cot-1": {
+    system: `${CORE}\n\n${COT_OUTPUT}`,
+    schema: ChainOfThoughtResponseSchema,
+    toResult: ({ analysis, ...assessment }) => ({ assessment, analysis }),
+    // The written analysis comes on top of the model's hidden reasoning: at 6,000 the first
+    // answer was cut off in testing. Note: this prompt therefore has a larger budget than the others.
+    maxTokens: 10_000,
+  },
+  "fs-1": { system: `${CORE}\n\n${RATING_FIRST_OUTPUT}\n\n${EXAMPLES_BLOCK}`, schema: RatingFirstResponseSchema, toResult: asIs },
+}
+
+/** System prompt per id. */
+export const PROMPT_TEXTS = Object.fromEntries(Object.entries(PROMPT_SPECS).map(([id, p]) => [id, p.system])) as Record<PromptId, string>

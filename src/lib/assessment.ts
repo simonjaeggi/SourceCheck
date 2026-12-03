@@ -72,6 +72,8 @@ export const LIMITS = {
   /** per criterion reason, in characters */
   reason: 320,
   bullet: 240,
+  /** chain-of-thought analysis (the prompt asks for at most 2,500) */
+  analysis: 3_000,
 } as const
 
 // ── Request ──────────────────────────────────────────────────────────────────
@@ -115,23 +117,31 @@ const CriterionAssessmentSchema = z.strictObject({
   rating: z.enum(RATINGS),
 })
 
-export const AssessmentResponseSchema = z.strictObject({
-  criteria: z.strictObject({
-    relevance: CriterionAssessmentSchema,
-    currency: CriterionAssessmentSchema,
-    authority: CriterionAssessmentSchema,
-    venue: CriterionAssessmentSchema,
-    evidence: CriterionAssessmentSchema,
-    objectivity: CriterionAssessmentSchema,
-    reception: CriterionAssessmentSchema,
-    retrievability: CriterionAssessmentSchema,
-  }),
+/** The same fields with the rating first, for prompts where the reason justifies rather than leads (zero-shot, few-shot). */
+const CriterionRatingFirstSchema = z.strictObject({
+  rating: z.enum(RATINGS),
+  reason: text(LIMITS.reason),
+})
+
+const criteriaOf = <T extends z.ZodType>(c: T) =>
+  z.strictObject({ relevance: c, currency: c, authority: c, venue: c, evidence: c, objectivity: c, reception: c, retrievability: c })
+
+const OVERALL = {
   overall: z.enum(VERDICTS),
   /** what was decisive for the overall rating */
   decisive_reasons: z.array(text(LIMITS.bullet)).min(1).max(4),
   /** what the student should do */
   advice: z.array(text(LIMITS.bullet)).min(1).max(3),
-})
+}
+
+/** The result every prompt is converted to, and the answer format of prompt v2.1 (reason, then rating). */
+export const AssessmentResponseSchema = z.strictObject({ criteria: criteriaOf(CriterionAssessmentSchema), ...OVERALL })
+
+/** Answer format of the zero-shot and few-shot prompts: rating, then reason. */
+export const RatingFirstResponseSchema = z.strictObject({ criteria: criteriaOf(CriterionRatingFirstSchema), ...OVERALL })
+
+/** Answer format of the chain-of-thought prompt: free step-by-step analysis first, then reason and rating. */
+export const ChainOfThoughtResponseSchema = z.strictObject({ analysis: text(LIMITS.analysis), criteria: criteriaOf(CriterionAssessmentSchema), ...OVERALL })
 export type AssessmentResponse = z.infer<typeof AssessmentResponseSchema>
 
 // ── API envelope ─────────────────────────────────────────────────────────────
@@ -181,7 +191,14 @@ export type AssessDebug = {
 }
 
 export type AssessResult =
-  | { ok: true; assessment: AssessmentResponse; meta: { model: string; prompt_version: string; attempts: number }; debug?: AssessDebug }
+  | {
+      ok: true
+      assessment: AssessmentResponse
+      /** the step-by-step analysis, for prompts that ask for one (chain of thought) */
+      analysis?: string
+      meta: { model: string; prompt_version: string; attempts: number }
+      debug?: AssessDebug
+    }
   | { ok: false; error: { code: AssessErrorCode; message: string; retry_after_s?: number }; debug?: AssessDebug }
 
 /** Messages the UI shows for each error code. */

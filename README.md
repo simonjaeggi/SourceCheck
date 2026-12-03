@@ -69,7 +69,22 @@ to it, at most twice (3 model calls in total). After that the UI shows an error.
 ## Model choice, export and test runs
 
 - **Model picker** (next to "Assess all"): "Default" uses `OPENROUTER_MODEL` with fallback; any other entry runs that one free model only, with no fallback. The list comes from `/api/models`.
-- **Prompt picker** (next to the model picker, and in Test runs): chooses which assessment prompt is used. The prompts are defined in code only: ids and labels in `src/lib/prompts.ts`, texts in `PROMPT_TEXTS` in `server/prompt.ts`. The browser sends just the id, and the server rejects unknown ids, so prompts cannot be edited or injected from the page. To add one, add its id there and its text here; TypeScript fails until both exist. The id is recorded as `prompt_version` in every result and export.
+- **Prompt picker** (next to the model picker, and in Test runs): chooses which assessment prompt is used. The prompts are defined in code only: ids and labels in `src/lib/prompts.ts`, texts and answer formats in `PROMPT_SPECS` in `server/prompt.ts`. The browser sends just the id, and the server rejects unknown ids, so prompts cannot be edited or injected from the page. To add one, add its id there and its spec here; TypeScript fails until both exist. The id is recorded as `prompt_version` in every result and export.
+
+  Four prompts, all sharing the same core (what the model receives, how to judge, the scale, the eight criteria with their anchors from expert form v2, the overall rating); only the technique differs:
+
+  | id | Technique | Answer per criterion |
+  |---|---|---|
+  | `v2.1` | the original: reason first, then rating (a light chain of thought) | reason, rating |
+  | `zs-1` | zero-shot: no examples, no reasoning step | rating, reason |
+  | `cot-1` | chain of thought: a step-by-step `analysis` before any rating; kept with the result and in exports | analysis first, then reason, rating |
+  | `fs-1` | few-shot: `zs-1` plus three fictional worked examples (`server/fewshot.ts`) | rating, reason |
+
+  The few-shot examples are provisional: whether they stay as they are is still being investigated, so few-shot results may not be comparable across versions.
+
+  Chain of thought gets a 10,000-token output limit (the others 6,000), because its written analysis comes on top of the model's hidden reasoning; at 6,000 its first answer was cut off in testing. Keep this in mind when comparing speed or attempts.
+
+  Each prompt has its own answer schema; every answer is converted to the same result, so the UI, exports and run comparison work the same for all.
 - **Advanced → Export**: one JSON per paper, or all papers in one file. Each record has the reference, the OpenAlex record, the request sent to the AI, the assessment (model, prompt version, attempts, time) and the score.
 - **Advanced → Test runs**: tick any number of models (the random `openrouter/free` router is left out) and set the runs per model; every model assesses all papers (or the compare selection) n times, one call at a time, in run-major order (run 1 of every model, then run 2, …). It waits out rate limits and continues. Export as JSON (everything), CSV (one row per run and paper, every criterion as a rating and as a number), or a run comparison CSV: with several models it starts with a model comparison (calls, mean score, run-to-run spread, verdict agreement, per-criterion means), score and verdict per paper and model, then for each model several tables (score, verdict, criteria, per paper and criterion, calls per run) with runs as columns, plus n, mean, sd, min, max, range per row, a mean row per run, and the most common rating with its agreement. Ratings map to very_good 10 … very_weak 0, verdicts to 2/1/0; "no rating" and failed calls stay empty and are not averaged. Test runs do not change the ratings shown in the source list.
 

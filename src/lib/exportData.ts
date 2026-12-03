@@ -42,7 +42,7 @@ export function paperRecord(work: OpenAlexWork, state: AssessState | undefined, 
     ai_request: context.trim() ? buildRequest(work, context) : null,
     assessment:
       state?.status === "done"
-        ? { status: "done", ...state.meta, attempts: state.attempts, thesis_context: state.context, result: state.assessment }
+        ? { status: "done", ...state.meta, attempts: state.attempts, thesis_context: state.context, result: state.assessment, ...(state.analysis ? { analysis: state.analysis } : {}) }
         : state?.status === "error"
           ? { status: "error", ...state.meta, code: state.code, message: state.message }
           : { status: state?.status ?? "not_assessed" },
@@ -120,7 +120,7 @@ export function testRunExport(config: TestRunConfig, works: OpenAlexWork[], resu
       ...r.state.meta,
       rate_limit_waits: r.waits,
       ...(r.state.status === "done"
-        ? { attempts: r.state.attempts, result: r.state.assessment }
+        ? { attempts: r.state.attempts, result: r.state.assessment, ...(r.state.analysis ? { analysis: r.state.analysis } : {}) }
         : { error: { code: r.state.code, message: r.state.message } }),
     })),
   }

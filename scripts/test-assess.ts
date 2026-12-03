@@ -3,8 +3,12 @@
  * Run: npx tsx scripts/test-assess.ts
  */
 import assert from "node:assert/strict"
+import { z } from "zod"
 import { AssessmentResponseSchema, type AssessmentRequest, type AssessmentResponse } from "../src/lib/assessment"
-import { OUTPUT_SCHEMA, PaidModelError, UpstreamError, handleAssess, openRouterCaller, type CallModel, type ModelTurn } from "../server/assess"
+import { OUTPUT_SCHEMA, PaidModelError, UpstreamError, handleAssess, openRouterCaller, outputSchemaFor, parseModelOutput, type CallModel, type ModelTurn } from "../server/assess"
+import { FEW_SHOT_EXAMPLES } from "../server/fewshot"
+import { PROMPT_SPECS } from "../server/prompt"
+import { AssessmentRequestSchema, RatingFirstResponseSchema } from "../src/lib/assessment"
 import { buildUserMessage } from "../server/prompt"
 import { checkRateLimit } from "../server/rateLimit"
 import { compatibleModels, handleModels, resetModelCache } from "../server/models"
@@ -254,6 +258,78 @@ const tests: [string, () => Promise<void>][] = [
     assert.equal(text.status, 400, "prompt text from the client is never used")
     const extra = await handleAssess(post({ ...validInput, system_prompt: "x" }), { callModel: stub().fn, rateLimit: allow })
     assert.equal(extra.status, 400, "no other way to pass a prompt")
+  }],
+
+  ["prompts: all share v2.1's core; only the part after it differs", async () => {
+    const core = PROMPT_TEXTS["v2.1"].split("\n\n# Output\n")[0]
+    assert.ok(core.length > 7000 && core.includes("# Criteria") && core.includes("# Overall rating"))
+    for (const p of PROMPTS) assert.ok(PROMPT_TEXTS[p.id].startsWith(core + "\n\n"), `${p.id} starts with the shared core`)
+    assert.ok(!PROMPT_TEXTS["zs-1"].includes("Write the reason first"), "zero-shot has no reason-first instruction")
+    assert.ok(PROMPT_TEXTS["cot-1"].includes("# How to work"), "chain of thought asks for step-by-step reasoning")
+    assert.ok(PROMPT_TEXTS["fs-1"].startsWith(PROMPT_TEXTS["zs-1"] + "\n\n# Examples"), "few-shot = zero-shot + examples")
+    assert.equal(PROMPT_TEXTS["fs-1"].match(/^## Example \d/gm)?.length, 3)
+  }],
+
+  ["prompts: v2.1 keeps its answer format; zero-shot puts the rating first; chain of thought adds analysis first", async () => {
+    // compared with a fresh copy: another test sorts OUTPUT_SCHEMA.required in place
+    assert.deepEqual(outputSchemaFor("v2.1"), z.toJSONSchema(AssessmentResponseSchema, { target: "draft-7" }))
+    const crit = (id: "v2.1" | "zs-1" | "cot-1" | "fs-1") => Object.keys((outputSchemaFor(id) as any).properties.criteria.properties.relevance.properties)
+    assert.deepEqual(crit("v2.1"), ["reason", "rating"])
+    assert.deepEqual(crit("zs-1"), ["rating", "reason"])
+    assert.deepEqual(crit("fs-1"), ["rating", "reason"])
+    assert.deepEqual(crit("cot-1"), ["reason", "rating"])
+    assert.equal(Object.keys((outputSchemaFor("cot-1") as any).properties)[0], "analysis")
+  }],
+
+  ["prompts: each answer format converts to the same result; the analysis is kept", async () => {
+    const ratingFirst = { ...validOutput, criteria: Object.fromEntries(Object.entries(validOutput.criteria).map(([k, v]) => [k, { rating: v.rating, reason: v.reason }])) }
+    const zs = parseModelOutput(JSON.stringify(ratingFirst), "stop", "zs-1")
+    assert.ok(zs.ok)
+    assert.deepEqual(zs.ok && zs.data.criteria.venue, validOutput.criteria.venue, "same rating and reason as the reason-first answer")
+    const cot = parseModelOutput(JSON.stringify({ analysis: "Step 1: the thesis asks ...", ...validOutput }), "stop", "cot-1")
+    assert.ok(cot.ok)
+    assert.equal(cot.ok && cot.analysis, "Step 1: the thesis asks ...")
+    assert.ok(cot.ok && !("analysis" in cot.data), "the analysis is not part of the common result")
+    const noAnalysis = parseModelOutput(JSON.stringify(validOutput), "stop", "cot-1")
+    assert.ok(!noAnalysis.ok && /analysis/.test(noAnalysis.issues), "chain of thought without analysis is repaired")
+  }],
+
+  ["prompts: chain of thought gets a 10,000-token output limit, the others 6,000", async () => {
+    const sent: any[] = []
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)))
+      return Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] })
+    }) as typeof fetch
+    try {
+      for (const id of ["v2.1", "zs-1", "cot-1", "fs-1"] as const) await openRouterCaller("k", ["nvidia/nemotron-3.5-super-vl:free"], id)([{ role: "user", content: "x" }])
+    } finally {
+      globalThis.fetch = realFetch
+    }
+    assert.deepEqual(sent.map((b) => b.max_tokens), [6000, 6000, 10000, 6000])
+    assert.ok(sent[2].messages[0].content.includes("# How to work"), "the chain-of-thought system prompt is sent")
+  }],
+
+  ["prompts: chain-of-thought analysis reaches the API response", async () => {
+    const s = stub(turn({ analysis: "1. The thesis asks ... 4. Overall: not usable.", ...validOutput }))
+    const res = await handleAssess(post({ ...validInput, prompt: "cot-1" }), { callModel: s.fn, rateLimit: allow })
+    const body = await res.json()
+    assert.equal(res.status, 200)
+    assert.equal(body.meta.prompt_version, "cot-1")
+    assert.equal(body.analysis, "1. The thesis asks ... 4. Overall: not usable.")
+  }],
+
+  ["few-shot examples: fictional, valid cases and answers in the rating-first format", async () => {
+    assert.equal(FEW_SHOT_EXAMPLES.length, 3)
+    for (const e of FEW_SHOT_EXAMPLES) {
+      const { today, ...req } = e.case
+      assert.ok(AssessmentRequestSchema.safeParse(req).success, `${e.title}: case is valid`)
+      assert.ok(RatingFirstResponseSchema.safeParse(e.answer).success, `${e.title}: answer is valid`)
+      assert.match(today, /^\d{4}-\d{2}-\d{2}$/)
+      assert.ok(!/10\.(1016|1002|1126|3386|2307|48550)\//.test(JSON.stringify(e.case)), "no real DOI from the gold standard")
+    }
+    assert.deepEqual(FEW_SHOT_EXAMPLES.map((e) => (e.answer as any).overall), ["suitable", "usable_with_reservations", "not_usable"])
+    assert.ok(Object.keys(PROMPT_SPECS).length === PROMPTS.length)
   }],
 
   ["model list: free models with structured outputs only, router last", async () => {

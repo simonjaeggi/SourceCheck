@@ -21,7 +21,7 @@ export type AssessMeta = { model?: string; prompt_version?: string; requested_mo
 
 export type AssessState =
   | { status: "loading" }
-  | { status: "done"; assessment: AssessmentResponse; attempts: number; context: string; debug?: AssessDebug; meta?: AssessMeta }
+  | { status: "done"; assessment: AssessmentResponse; attempts: number; context: string; debug?: AssessDebug; meta?: AssessMeta; analysis?: string }
   | { status: "error"; code: AssessErrorCode; message: string; debug?: AssessDebug; meta?: AssessMeta; retryAfter?: number }
 
 /** Why the thesis context cannot be sent yet, or null when it is fine. */
@@ -109,7 +109,9 @@ export async function requestAssessment(work: OpenAlexWork, context: string, mod
     // Validate again on the client: the UI only ever renders a schema-valid assessment.
     const parsed = AssessmentResponseSchema.safeParse(body.assessment)
     const m = meta({ model: body.meta?.model, prompt_version: body.meta?.prompt_version })
-    if (parsed.success) return { status: "done", assessment: parsed.data, attempts: body.meta?.attempts ?? 1, context: context.trim(), debug, meta: m }
+    // the step-by-step analysis of the chain-of-thought prompt, if there is one
+    const analysis = typeof body.analysis === "string" && body.analysis.trim() ? body.analysis.slice(0, LIMITS.analysis) : undefined
+    if (parsed.success) return { status: "done", assessment: parsed.data, attempts: body.meta?.attempts ?? 1, context: context.trim(), debug, meta: m, ...(analysis ? { analysis } : {}) }
     return { status: "error", code: "model_output_invalid", message: ERROR_MESSAGES.model_output_invalid, debug, meta: m }
   }
   const code: AssessErrorCode = body?.error?.code in ERROR_MESSAGES ? body.error.code : "upstream_error"

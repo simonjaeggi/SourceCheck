@@ -18,7 +18,7 @@ import {
   type AssessmentRequest,
   type AssessmentResponse,
 } from "../src/lib/assessment.js"
-import { PROMPT_TEXTS, PROMPT_VERSION, buildRepairMessage, buildUserMessage } from "./prompt.js"
+import { PROMPT_SPECS, PROMPT_VERSION, buildRepairMessage, buildUserMessage } from "./prompt.js"
 import { PromptIdSchema, type PromptId } from "../src/lib/prompts.js"
 import { checkRateLimit } from "./rateLimit.js"
 import { isAllowedModel } from "./models.js"
@@ -45,6 +45,13 @@ const CALL_TIMEOUT_MS = 90_000
 
 /** JSON Schema for structured outputs, generated from the same zod schema. */
 export const OUTPUT_SCHEMA = z.toJSONSchema(AssessmentResponseSchema, { target: "draft-7" })
+
+/** JSON Schema of a prompt's answer format (each prompt can order or add fields differently). */
+const schemaCache = new Map<PromptId, object>()
+export function outputSchemaFor(prompt: PromptId): object {
+  if (!schemaCache.has(prompt)) schemaCache.set(prompt, z.toJSONSchema(PROMPT_SPECS[prompt].schema, { target: "draft-7" }))
+  return schemaCache.get(prompt)!
+}
 
 // ── Model call (injectable for tests) ────────────────────────────────────────
 
@@ -76,7 +83,9 @@ export class UpstreamError extends Error {
 }
 
 export function openRouterCaller(apiKey = process.env.OPENROUTER_API_KEY ?? "", models: string | string[] = modelNames(), prompt: PromptId = PROMPT_VERSION): CallModel {
-  const system = PROMPT_TEXTS[prompt]
+  const system = PROMPT_SPECS[prompt].system
+  const schema = outputSchemaFor(prompt)
+  const maxTokens = PROMPT_SPECS[prompt].maxTokens ?? MAX_TOKENS
   const list = Array.isArray(models) ? models : [models]
   // Hard stop: never send a request to a paid model.
   const paid = list.filter((m) => !isFreeModel(m))
@@ -88,9 +97,9 @@ export function openRouterCaller(apiKey = process.env.OPENROUTER_API_KEY ?? "", 
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       body: JSON.stringify({
         ...(list.length > 1 ? { models: list } : { model: list[0] }),
-        max_tokens: MAX_TOKENS,
+        max_tokens: maxTokens,
         messages: [{ role: "system", content: system }, ...messages],
-        response_format: { type: "json_schema", json_schema: { name: "source_assessment", strict: true, schema: OUTPUT_SCHEMA } },
+        response_format: { type: "json_schema", json_schema: { name: "source_assessment", strict: true, schema } },
         // Only route to providers that honour response_format, never silently drop it.
         provider: { require_parameters: true },
       }),
@@ -122,9 +131,10 @@ export function formatIssues(error: z.ZodError, max = 12): string {
   return lines.join("\n")
 }
 
-type Parsed = { ok: true; data: AssessmentResponse } | { ok: false; issues: string }
+type Parsed = { ok: true; data: AssessmentResponse; analysis?: string } | { ok: false; issues: string }
 
-export function parseModelOutput(text: string, finishReason: string | null): Parsed {
+/** Checks the answer against the prompt's own format and converts it to the common result. */
+export function parseModelOutput(text: string, finishReason: string | null, prompt: PromptId = PROMPT_VERSION): Parsed {
   if (finishReason === "length") return { ok: false, issues: "- (root): the response was cut off at the length limit. Keep each reason within the character limits." }
   let json: unknown
   try {
@@ -132,8 +142,13 @@ export function parseModelOutput(text: string, finishReason: string | null): Par
   } catch {
     return { ok: false, issues: "- (root): the response was not valid JSON." }
   }
-  const result = AssessmentResponseSchema.safeParse(json)
-  return result.success ? { ok: true, data: result.data } : { ok: false, issues: formatIssues(result.error) }
+  const spec = PROMPT_SPECS[prompt]
+  const result = spec.schema.safeParse(json)
+  if (!result.success) return { ok: false, issues: formatIssues(result.error) }
+  const { assessment, analysis } = spec.toResult(result.data)
+  // The common result must hold for every prompt; this guards a wrong toResult.
+  const common = AssessmentResponseSchema.safeParse(assessment)
+  return common.success ? { ok: true, data: common.data, ...(analysis ? { analysis } : {}) } : { ok: false, issues: formatIssues(common.error) }
 }
 
 // ── Assessment with repair loop ──────────────────────────────────────────────
@@ -149,7 +164,13 @@ export function newTrace(models: string[] = modelNames(), prompt: PromptId = PRO
   return { prompt_version: prompt, models_requested: models, user_message: "", attempts: [], total_ms: 0 }
 }
 
-export async function runAssessment(req: AssessmentRequest, callModel: CallModel, log: (msg: string) => void = console.warn, trace: AssessDebug = newTrace()) {
+export async function runAssessment(
+  req: AssessmentRequest,
+  callModel: CallModel,
+  log: (msg: string) => void = console.warn,
+  trace: AssessDebug = newTrace(),
+  prompt: PromptId = PROMPT_VERSION
+) {
   const started = Date.now()
   const messages: ChatMessage[] = [{ role: "user", content: buildUserMessage(req) }]
   trace.user_message = messages[0].content
@@ -172,10 +193,10 @@ export async function runAssessment(req: AssessmentRequest, callModel: CallModel
       trace.attempts.push(entry)
       if (turn.refusal || turn.finishReason === "content_filter") throw new AssessError("model_refused")
 
-      const parsed = parseModelOutput(turn.text, turn.finishReason)
+      const parsed = parseModelOutput(turn.text, turn.finishReason, prompt)
       if (parsed.ok) {
         entry.valid = true
-        return { assessment: parsed.data, attempts: attempt, model: turn.model }
+        return { assessment: parsed.data, analysis: parsed.analysis, attempts: attempt, model: turn.model }
       }
 
       entry.issues = parsed.issues
@@ -290,10 +311,11 @@ export async function handleAssess(
     // A chosen model runs alone (no fallback), so repeated test runs really use that model.
     const caller = deps.callModel ?? openRouterCaller(undefined, model.data ? [model.data] : modelNames(), promptId)
     if (model.data) trace.models_requested = [model.data]
-    const { assessment, attempts, model: answered } = await runAssessment(input.data, caller, undefined, trace)
+    const { assessment, analysis, attempts, model: answered } = await runAssessment(input.data, caller, undefined, trace, promptId)
     const body: AssessResult = {
       ok: true,
       assessment,
+      ...(analysis ? { analysis } : {}),
       meta: { model: answered ?? model.data ?? modelName(), prompt_version: promptId, attempts },
       ...(debug ? { debug } : {}),
     }

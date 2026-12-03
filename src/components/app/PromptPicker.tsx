@@ -15,7 +15,7 @@ export function PromptPicker({ value, onChange, className, disabled }: { value: 
       <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className="min-w-0 flex-1 cursor-pointer truncate bg-transparent outline-none disabled:cursor-not-allowed">
         {PROMPTS.map((p) => (
           <option key={p.id} value={p.id}>
-            Prompt {p.label}
+            Prompt: {p.label}
           </option>
         ))}
       </select>

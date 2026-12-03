@@ -1,5 +1,6 @@
 import { useState } from "react"
-import { AlertTriangle, ListTodo, Loader2, RotateCcw, Sparkles } from "lucide-react"
+import { AlertTriangle, Brain, ChevronDown, ListTodo, Loader2, RotateCcw, Sparkles } from "lucide-react"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -95,7 +96,7 @@ export function AiAssessment({
       {state?.status === "done" && (
         <>
           {stale && <p className="text-muted-foreground text-xs">Assessed with an earlier version of your thesis context. Assess again to update it.</p>}
-          <AssessmentView item={item} assessment={state.assessment} />
+          <AssessmentView item={item} assessment={state.assessment} analysis={state.analysis} />
         </>
       )}
 
@@ -143,10 +144,23 @@ function NextSteps({ advice }: { advice: string[] }) {
   )
 }
 
-function AssessmentView({ item, assessment: a }: { item: ScoredWork; assessment: AssessmentResponse }) {
+function AssessmentView({ item, assessment: a, analysis }: { item: ScoredWork; assessment: AssessmentResponse; analysis?: string }) {
   return (
     <div className="flex flex-col gap-4">
       <NextSteps key={a.advice.join("\n")} advice={a.advice} />
+      {analysis && (
+        <Collapsible className="rounded-md border px-3 py-2">
+          <CollapsibleTrigger className="text-muted-foreground hover:text-foreground flex w-full items-center gap-2 text-left text-xs font-medium [&[data-state=open]>svg:last-child]:rotate-180">
+            <Brain className="size-3.5" />
+            The AI's step-by-step analysis
+            <span className="font-normal opacity-70">(chain-of-thought prompt)</span>
+            <ChevronDown className="ml-auto size-3.5 transition-transform" />
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <p className="text-muted-foreground mt-2 text-xs leading-relaxed whitespace-pre-wrap">{analysis}</p>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
 
       {/* the score sits with the chart it summarises, not with the verdict */}
       <div className="flex flex-col items-center gap-2 sm:flex-row sm:gap-4">
