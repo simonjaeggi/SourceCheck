@@ -183,7 +183,7 @@ const tests: [string, () => Promise<void> | void][] = [
     assert.equal(rec.assessment.status, "done")
     assert.equal((rec.assessment as any).model, "vendor/m:free")
     assert.equal(rec.ai_request?.thesis_context, "ctx")
-    const exp = testRunExport({ models: ["vendor/m:free"], prompt: "v2.1", runs: 2, thesis_context: "ctx", started_at: meta.at, status: "done" }, [w], results)
+    const exp = testRunExport({ models: ["vendor/m:free"], prompt: "v2.1", reasoning: true, runs: 2, thesis_context: "ctx", started_at: meta.at, status: "done" }, [w], results)
     assert.equal(exp.results.length, 2)
     assert.deepEqual(exp.prompt_versions, ["v2.1"])
     assert.equal((exp.results[1] as any).error.code, "model_output_invalid")

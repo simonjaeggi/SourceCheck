@@ -34,10 +34,10 @@ export function useTestRuns() {
    * Every model `runs` times over all papers. Run-major order (run 1 of every model, then
    * run 2, …), so slow drift on OpenRouter's side does not end up in one model's numbers.
    */
-  async function start(works: OpenAlexWork[], context: string, models: string[], runs: number, prompt: string) {
+  async function start(works: OpenAlexWork[], context: string, models: string[], runs: number, prompt: string, reasoning: boolean) {
     if (running || !works.length || !models.length) return
     cancelled.current = false
-    const config: TestRunConfig = { models, prompt, runs, thesis_context: context.trim(), started_at: new Date().toISOString(), status: "running" }
+    const config: TestRunConfig = { models, prompt, reasoning, runs, thesis_context: context.trim(), started_at: new Date().toISOString(), status: "running" }
     const results: RunResult[] = []
     setState({ config, works, results: [], total: works.length * runs * models.length, current: null, waitingUntil: null })
     const finish = (status: TestRunConfig["status"], stop_reason?: string) =>
@@ -52,7 +52,7 @@ export function useTestRuns() {
           let waits = 0
           for (;;) {
             if (cancelled.current) return finish("cancelled")
-            const r = await requestAssessment(w, context, model, prompt)
+            const r = await requestAssessment(w, context, model, prompt, reasoning)
             if (r.status === "error" && r.code === "rate_limited" && waits < MAX_WAITS) {
               waits++
               const until = Date.now() + (r.retryAfter ?? 30) * 1000

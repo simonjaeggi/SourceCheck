@@ -10,7 +10,7 @@ export function modelLabel(id: string, models: ModelOption[], defaults: string[]
   return models.find((m) => m.id === id)?.name ?? id
 }
 
-/** Native select of the free models with structured outputs. */
+/** Native select of the models the server offers. */
 export function ModelPicker({
   value, onChange, models, defaults, allowDefault = true, className, disabled,
 }: {
@@ -33,7 +33,6 @@ export function ModelPicker({
         {models.map((m) => (
           <option key={m.id} value={m.id}>
             {m.name}
-            {m.router ? " — picks a random free model per call" : ""}
           </option>
         ))}
       </select>

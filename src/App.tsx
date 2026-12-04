@@ -22,6 +22,7 @@ import { contextProblem, fetchModels, requestAssessment, type AssessState, type 
 import { useTestRuns } from "@/lib/useTestRuns"
 import { ModelPicker } from "@/components/app/ModelPicker"
 import { PromptPicker } from "@/components/app/PromptPicker"
+import { ReasoningSwitch } from "@/components/app/ReasoningSwitch"
 import { DEFAULT_PROMPT, PROMPTS } from "@/lib/prompts"
 import { DetailsDialog, type DetailsTarget } from "@/components/app/DetailsDialog"
 import { IntroWizard } from "@/components/app/IntroWizard"
@@ -101,8 +102,18 @@ export default function App() {
     }
   })
   const setPrompt = (id: string) => { setPromptState(id); try { localStorage.setItem("sourcecheck-prompt", id) } catch { /* private mode */ } }
+  /** the model's hidden reasoning, on unless switched off in this browser */
+  const [reasoning, setReasoningState] = useState<boolean>(() => { try { return localStorage.getItem("sourcecheck-reasoning") !== "off" } catch { return true } })
+  const setReasoning = (on: boolean) => { setReasoningState(on); try { localStorage.setItem("sourcecheck-reasoning", on ? "on" : "off") } catch { /* private mode */ } }
   const [modelList, setModelList] = useState<{ models: ModelOption[]; default: string[] }>({ models: [], default: [] })
-  useEffect(() => { fetchModels().then((m) => m && setModelList(m)) }, [])
+  useEffect(() => {
+    fetchModels().then((m) => {
+      if (!m) return
+      setModelList(m)
+      // a saved model that is no longer offered falls back to the default
+      setModelState((id) => (id && !m.models.some((x) => x.id === id) ? "" : id))
+    })
+  }, [])
   const testRuns = useTestRuns()
   /** the source whose "Add details" dialog is open */
   const [detailsTarget, setDetailsTarget] = useState<DetailsTarget | null>(null)
@@ -124,7 +135,7 @@ export default function App() {
     if (!work || contextProblem(context) || assess[id]?.status === "loading") return
     const gen = generation.current
     setAssess((m) => ({ ...m, [id]: { status: "loading" } }))
-    const result = await requestAssessment(work, context, model || undefined, prompt)
+    const result = await requestAssessment(work, context, model || undefined, prompt, reasoning)
     if (gen === generation.current) setAssess((m) => ({ ...m, [id]: result }))
     return result
   }
@@ -599,6 +610,7 @@ export default function App() {
                           <span className="text-muted-foreground text-xs">Assess with</span>
                           <ModelPicker value={model} onChange={setModel} models={modelList.models} defaults={modelList.default} disabled={!!batch} className="max-w-64" />
                           <PromptPicker value={prompt} onChange={setPrompt} disabled={!!batch} className="max-w-52" />
+                          <ReasoningSwitch value={reasoning} onChange={setReasoning} disabled={!!batch} />
                         </div>
                         {counts.pending > 0 && (
                           <Button onClick={assessAll} disabled={!!batch || !!assessProblem}>
@@ -704,6 +716,7 @@ export default function App() {
                           defaults: modelList.default,
                           model,
                           prompt,
+                          reasoning,
                           runner: testRuns,
                         }}
                       />

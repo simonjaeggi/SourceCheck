@@ -56,7 +56,7 @@ to it, at most twice (3 model calls in total). After that the UI shows an error.
 - `server/openalex.ts`      OpenAlex client: DOI batch, title search + match check, authors, abstract
 - `server/lookup.ts`        /api/lookup handler: validation, rate limit, lookup
 - `src/lib/lookup.ts`       lookup request/response DTOs and limits
-- `server/models.ts`        /api/models: free OpenRouter models with structured outputs (for the model picker); a model chosen in the UI must be on that list
+- `server/models.ts`        /api/models: the models offered in the picker (`OFFERED_MODELS`); a model chosen in the UI must be on that list
 - `api/assess.ts`, `api/lookup.ts`, `api/models.ts`   Vercel function entry points
 - `src/components/app/`     traffic light, source list, detail sheet, compare, advanced views
 - `src/App.tsx`             page layout
@@ -68,7 +68,8 @@ to it, at most twice (3 model calls in total). After that the UI shows an error.
 
 ## Model choice, export and test runs
 
-- **Model picker** (next to "Assess all"): "Default" uses `OPENROUTER_MODEL` with fallback; any other entry runs that one free model only, with no fallback. The list comes from `/api/models`.
+- **Model picker** (next to "Assess all"): "Default" uses `OPENROUTER_MODEL` with fallback; any other entry runs that one free model only, with no fallback. The choice is limited to Nemotron 3.5 Super VL, ERNIE 5.5 Flash and Particle-1 (`OFFERED_MODELS` in `server/models.ts`); one that OpenRouter no longer offers for free drops off the list.
+- **Reasoning switch** (next to the prompt picker, and in Test runs): turns the model's hidden reasoning before its answer on (default) or off. The setting and the reasoning tokens the provider reports are in every export, so you can check that "off" was obeyed.
 - **Prompt picker** (next to the model picker, and in Test runs): chooses which assessment prompt is used. The prompts are defined in code only: ids and labels in `src/lib/prompts.ts`, texts and answer formats in `PROMPT_SPECS` in `server/prompt.ts`. The browser sends just the id, and the server rejects unknown ids, so prompts cannot be edited or injected from the page. To add one, add its id there and its spec here; TypeScript fails until both exist. The id is recorded as `prompt_version` in every result and export.
 
   Four prompts, all sharing the same core (what the model receives, how to judge, the scale, the eight criteria with their anchors from expert form v2, the overall rating); only the technique differs:
@@ -86,7 +87,7 @@ to it, at most twice (3 model calls in total). After that the UI shows an error.
 
   Each prompt has its own answer schema; every answer is converted to the same result, so the UI, exports and run comparison work the same for all.
 - **Advanced → Export**: one JSON per paper, or all papers in one file. Each record has the reference, the OpenAlex record, the request sent to the AI, the assessment (model, prompt version, attempts, time) and the score.
-- **Advanced → Test runs**: tick any number of models (the random `openrouter/free` router is left out) and set the runs per model; every model assesses all papers (or the compare selection) n times, one call at a time, in run-major order (run 1 of every model, then run 2, …). It waits out rate limits and continues. Export as JSON (everything), CSV (one row per run and paper, every criterion as a rating and as a number), or a run comparison CSV: with several models it starts with a model comparison (calls, mean score, run-to-run spread, verdict agreement, per-criterion means), score and verdict per paper and model, then for each model several tables (score, verdict, criteria, per paper and criterion, calls per run) with runs as columns, plus n, mean, sd, min, max, range per row, a mean row per run, and the most common rating with its agreement. Ratings map to very_good 10 … very_weak 0, verdicts to 2/1/0; "no rating" and failed calls stay empty and are not averaged. Test runs do not change the ratings shown in the source list.
+- **Advanced → Test runs**: tick any number of models and set the runs per model; every model assesses all papers (or the compare selection) n times, one call at a time, in run-major order (run 1 of every model, then run 2, …). It waits out rate limits and continues. Export as JSON (everything), CSV (one row per run and paper, every criterion as a rating and as a number), or a run comparison CSV: with several models it starts with a model comparison (calls, mean score, run-to-run spread, verdict agreement, per-criterion means), score and verdict per paper and model, then for each model several tables (score, verdict, criteria, per paper and criterion, calls per run) with runs as columns, plus n, mean, sd, min, max, range per row, a mean row per run, and the most common rating with its agreement. Ratings map to very_good 10 … very_weak 0, verdicts to 2/1/0; "no rating" and failed calls stay empty and are not averaged. Test runs do not change the ratings shown in the source list.
 
 ## Add details
 

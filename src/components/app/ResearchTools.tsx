@@ -10,6 +10,7 @@ import type { Unmatched } from "@/lib/lookup"
 import type { useTestRuns } from "@/lib/useTestRuns"
 import { Checkbox } from "@/components/ui/checkbox"
 import { PromptPicker } from "./PromptPicker"
+import { ReasoningSwitch } from "@/components/app/ReasoningSwitch"
 import { promptLabel } from "@/lib/prompts"
 
 const json = (x: unknown) => JSON.stringify(x, null, 2)
@@ -80,7 +81,7 @@ const fmt = (ms: number) => {
 }
 
 export function TestRunPanel({
-  works, selected, context, contextProblem, models, defaults, model, prompt, runner,
+  works, selected, context, contextProblem, models, defaults, model, prompt, reasoning, runner,
 }: {
   works: OpenAlexWork[]
   selected: OpenAlexWork[]
@@ -90,21 +91,23 @@ export function TestRunPanel({
   defaults: string[]
   model: string
   prompt: string
+  reasoning: boolean
   runner: ReturnType<typeof useTestRuns>
 }) {
   const { state, running } = runner
   // A test run always names one model: the picked one, else the first default.
-  // The random router is left out: a test run must know which model answered.
-  const choices = models.filter((m) => !m.router)
   const [runModels, setRunModels] = useState<string[]>(() => [model || defaults[0]].filter(Boolean))
   useEffect(() => { if (!runModels.length && (model || defaults[0])) setRunModels([model || defaults[0]]) }, [model, defaults]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** ticked models that are still offered */
+  const picked = models.filter((m) => runModels.includes(m.id)).map((m) => m.id)
   const toggleModel = (id: string) => setRunModels((ms) => (ms.includes(id) ? ms.filter((m) => m !== id) : [...ms, id]))
   const short = (id: string) => (models.find((m) => m.id === id)?.name ?? id).replace(/\s*\(free\)$/i, "")
   const [runs, setRuns] = useState(5)
   const [runPrompt, setRunPrompt] = useState(prompt)
+  const [runReasoning, setRunReasoning] = useState(reasoning)
   const [scope, setScope] = useState<"all" | "selected">("all")
   const papers = scope === "selected" && selected.length ? selected : works
-  const calls = papers.length * runs * runModels.length
+  const calls = papers.length * runs * picked.length
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     if (!running) return
@@ -131,9 +134,9 @@ export function TestRunPanel({
 
   const exportName = () => {
     const ms = state.config?.models ?? []
-    return `sourcecheck-testrun-${slug(state.config?.prompt ?? "")}-${ms.length === 1 ? slug(ms[0]) : `${ms.length}-models`}-${state.config?.runs ?? 0}x-${stamp(new Date(state.config?.started_at ?? Date.now()))}`
+    return `sourcecheck-testrun-${slug(state.config?.prompt ?? "")}-${state.config?.reasoning === false ? "no-reasoning-" : ""}${ms.length === 1 ? slug(ms[0]) : `${ms.length}-models`}-${state.config?.runs ?? 0}x-${stamp(new Date(state.config?.started_at ?? Date.now()))}`
   }
-  const startBlocked = contextProblem ?? (!runModels.length ? "Pick at least one model." : !papers.length ? "No papers to assess." : null)
+  const startBlocked = contextProblem ?? (!picked.length ? "Pick at least one model." : !papers.length ? "No papers to assess." : null)
 
   return (
     <Card className="gap-3 py-4">
@@ -146,20 +149,20 @@ export function TestRunPanel({
       <CardContent className="flex flex-col gap-3 px-4">
         <fieldset className="flex flex-col gap-1.5" disabled={running}>
           <legend className="text-muted-foreground mb-1.5 flex w-full items-center justify-between text-xs">
-            <span>Models ({runModels.length} of {choices.length})</span>
+            <span>Models ({picked.length} of {models.length})</span>
             <span className="flex gap-2">
-              <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" onClick={() => setRunModels(choices.map((m) => m.id))}>All</button>
+              <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" onClick={() => setRunModels(models.map((m) => m.id))}>All</button>
               <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" onClick={() => setRunModels([])}>None</button>
             </span>
           </legend>
           <div className="grid gap-x-3 gap-y-1 rounded-md border px-2.5 py-2 sm:grid-cols-2">
-            {choices.map((m) => (
+            {models.map((m) => (
               <label key={m.id} className="flex min-w-0 cursor-pointer items-center gap-2 py-0.5 text-sm" title={m.id}>
                 <Checkbox checked={runModels.includes(m.id)} onCheckedChange={() => toggleModel(m.id)} />
                 <span className="truncate">{short(m.id)}</span>
               </label>
             ))}
-            {!choices.length && <span className="text-muted-foreground text-xs">Loading the model list…</span>}
+            {!models.length && <span className="text-muted-foreground text-xs">Loading the model list…</span>}
           </div>
         </fieldset>
         <div className="flex flex-wrap gap-3">
@@ -179,6 +182,7 @@ export function TestRunPanel({
             <span className="text-muted-foreground text-xs">Prompt</span>
             <PromptPicker value={runPrompt} onChange={setRunPrompt} disabled={running} className="h-8 text-sm" />
           </div>
+          <ReasoningSwitch value={runReasoning} onChange={setRunReasoning} disabled={running} className="self-end text-sm" />
           <label className="flex flex-col gap-1">
             <span className="text-muted-foreground text-xs">Papers</span>
             <select value={scope} disabled={running} onChange={(e) => setScope(e.target.value as "all" | "selected")} className="bg-background h-8 rounded-md border px-2 text-sm shadow-xs">
@@ -189,7 +193,7 @@ export function TestRunPanel({
         </div>
 
         <p className="text-muted-foreground text-xs">
-          {calls} assessment{calls === 1 ? "" : "s"} ({runModels.length} model{runModels.length === 1 ? "" : "s"} × {runs} run{runs === 1 ? "" : "s"} × {papers.length} paper{papers.length === 1 ? "" : "s"}). Free models take about 20–60 s each, so expect roughly {fmt(calls * 35_000)}.
+          {calls} assessment{calls === 1 ? "" : "s"} ({picked.length} model{picked.length === 1 ? "" : "s"} × {runs} run{runs === 1 ? "" : "s"} × {papers.length} paper{papers.length === 1 ? "" : "s"}). Free models take about 20–60 s each, so expect roughly {fmt(calls * 35_000)}.
           Rate limits pause the run and it continues by itself; the app's own limits are RATE_LIMIT_PER_MINUTE and RATE_LIMIT_PER_DAY, and OpenRouter caps free models per day too.
         </p>
 
@@ -199,7 +203,7 @@ export function TestRunPanel({
               <Square />Stop
             </Button>
           ) : (
-            <Button size="sm" onClick={() => runner.start(papers, context, choices.filter((m) => runModels.includes(m.id)).map((m) => m.id), runs, runPrompt)} disabled={!!startBlocked} title={startBlocked ?? undefined}>
+            <Button size="sm" onClick={() => runner.start(papers, context, picked, runs, runPrompt, runReasoning)} disabled={!!startBlocked} title={startBlocked ?? undefined}>
               <Play />Start {calls} assessment{calls === 1 ? "" : "s"}
             </Button>
           )}
@@ -264,7 +268,7 @@ export function TestRunPanel({
                 ))}
               </div>
             )}
-            <p className="text-muted-foreground">Prompt {promptLabel(state.config.prompt)}. Results are kept only in this browser tab: export them before you reload the page.</p>
+            <p className="text-muted-foreground">Prompt {promptLabel(state.config.prompt)}, reasoning {state.config.reasoning ? "on" : "off"}. Results are kept only in this browser tab: export them before you reload the page.</p>
           </div>
         )}
       </CardContent>

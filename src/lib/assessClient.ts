@@ -17,7 +17,9 @@ import {
 import { peerReviewStatus } from "@/lib/scoring"
 
 /** What the server reported about a call, kept for exports. */
-export type AssessMeta = { model?: string; prompt_version?: string; requested_model?: string; at: string; duration_ms: number }
+export type AssessMeta = { model?: string; prompt_version?: string; requested_model?: string; at: string; duration_ms: number
+  /** whether the model was asked to reason before answering, and how many tokens it spent on that */
+  reasoning?: boolean; reasoning_tokens?: number }
 
 export type AssessState =
   | { status: "loading" }
@@ -89,16 +91,16 @@ export function openAlexFacts(w: OpenAlexWork): AssessmentRequest["facts"] {
   }
 }
 
-/** `model` picks one free model (no fallback); leave it out for the server's default list. `prompt` is a prompt id. */
-export async function requestAssessment(work: OpenAlexWork, context: string, model?: string, prompt?: string): Promise<Exclude<AssessState, { status: "loading" }>> {
+/** `model` picks one free model (no fallback); leave it out for the server's default list. `prompt` is a prompt id. `reasoning` turns the model's hidden reasoning on or off. */
+export async function requestAssessment(work: OpenAlexWork, context: string, model?: string, prompt?: string, reasoning?: boolean): Promise<Exclude<AssessState, { status: "loading" }>> {
   const started = Date.now()
   const at = new Date(started).toISOString()
-  const meta = (m: { model?: string; prompt_version?: string } = {}): AssessMeta => ({ ...m, ...(model ? { requested_model: model } : {}), at, duration_ms: Date.now() - started })
+  const meta = (m: { model?: string; prompt_version?: string; reasoning_tokens?: number } = {}): AssessMeta => ({ ...m, ...(model ? { requested_model: model } : {}), ...(reasoning === undefined ? {} : { reasoning }), at, duration_ms: Date.now() - started })
   const check = AssessmentRequestSchema.safeParse(buildRequest(work, context))
   if (!check.success) return { status: "error", code: "invalid_request", message: ERROR_MESSAGES.invalid_request, meta: meta() }
   let body: any
   try {
-    const res = await fetch("/api/assess", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...check.data, ...(model ? { model } : {}), ...(prompt ? { prompt } : {}) }) })
+    const res = await fetch("/api/assess", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...check.data, ...(model ? { model } : {}), ...(prompt ? { prompt } : {}), ...(reasoning === undefined ? {} : { reasoning }) }) })
     body = await res.json()
   } catch {
     return { status: "error", code: "upstream_error", message: ERROR_MESSAGES.upstream_error, meta: meta() }
@@ -108,7 +110,7 @@ export async function requestAssessment(work: OpenAlexWork, context: string, mod
   if (body?.ok === true) {
     // Validate again on the client: the UI only ever renders a schema-valid assessment.
     const parsed = AssessmentResponseSchema.safeParse(body.assessment)
-    const m = meta({ model: body.meta?.model, prompt_version: body.meta?.prompt_version })
+    const m = meta({ model: body.meta?.model, prompt_version: body.meta?.prompt_version, ...(typeof body.meta?.reasoning_tokens === "number" ? { reasoning_tokens: body.meta.reasoning_tokens } : {}) })
     // the step-by-step analysis of the chain-of-thought prompt, if there is one
     const analysis = typeof body.analysis === "string" && body.analysis.trim() ? body.analysis.slice(0, LIMITS.analysis) : undefined
     if (parsed.success) return { status: "done", assessment: parsed.data, attempts: body.meta?.attempts ?? 1, context: context.trim(), debug, meta: m, ...(analysis ? { analysis } : {}) }
@@ -122,7 +124,7 @@ export async function requestAssessment(work: OpenAlexWork, context: string, mod
 
 // ── Models ───────────────────────────────────────────────────────────────────
 
-export type ModelOption = { id: string; name: string; context_length: number | null; router?: boolean }
+export type ModelOption = { id: string; name: string; context_length: number | null }
 
 /** Free OpenRouter models with structured outputs, from /api/models. */
 export async function fetchModels(): Promise<{ models: ModelOption[]; default: string[] } | null> {

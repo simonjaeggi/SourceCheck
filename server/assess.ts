@@ -82,7 +82,7 @@ export class UpstreamError extends Error {
   }
 }
 
-export function openRouterCaller(apiKey = process.env.OPENROUTER_API_KEY ?? "", models: string | string[] = modelNames(), prompt: PromptId = PROMPT_VERSION): CallModel {
+export function openRouterCaller(apiKey = process.env.OPENROUTER_API_KEY ?? "", models: string | string[] = modelNames(), prompt: PromptId = PROMPT_VERSION, reasoning?: boolean): CallModel {
   const system = PROMPT_SPECS[prompt].system
   const schema = outputSchemaFor(prompt)
   const maxTokens = PROMPT_SPECS[prompt].maxTokens ?? MAX_TOKENS
@@ -98,6 +98,8 @@ export function openRouterCaller(apiKey = process.env.OPENROUTER_API_KEY ?? "", 
       body: JSON.stringify({
         ...(list.length > 1 ? { models: list } : { model: list[0] }),
         max_tokens: maxTokens,
+        // Hidden reasoning before the answer; left out = the model's own default.
+        ...(reasoning === undefined ? {} : { reasoning: { enabled: reasoning } }),
         messages: [{ role: "system", content: system }, ...messages],
         response_format: { type: "json_schema", json_schema: { name: "source_assessment", strict: true, schema } },
         // Only route to providers that honour response_format, never silently drop it.
@@ -278,18 +280,20 @@ export async function handleAssess(
   } catch {
     return fail("invalid_request", { message: "The request body is not valid JSON." })
   }
-  // An optional "model" sits next to the case; it is not part of what the model sees.
-  const { model: requested, prompt: requestedPrompt, ...caseBody } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>
+  // "model", "prompt" and "reasoning" sit next to the case; they are not part of what the model sees.
+  const { model: requested, prompt: requestedPrompt, reasoning: requestedReasoning, ...caseBody } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>
   const input = AssessmentRequestSchema.safeParse(caseBody)
   if (!input.success) return fail("invalid_request", { message: `${ERROR_MESSAGES.invalid_request}\n${formatIssues(input.error, 5)}` })
   // A prompt is chosen by id only; the texts stay on the server.
   const prompt = PromptIdSchema.optional().safeParse(requestedPrompt)
   if (!prompt.success) return fail("invalid_request", { message: "Unknown prompt." })
   const promptId: PromptId = prompt.data ?? PROMPT_VERSION
+  const reasoning = z.boolean().optional().safeParse(requestedReasoning)
+  if (!reasoning.success) return fail("invalid_request", { message: "\"reasoning\" must be true or false." })
   const model = ModelIdSchema.safeParse(requested)
   if (!model.success) return fail("invalid_request", { message: "The model name is not valid." })
   if (model.data && !(await (deps.isAllowedModel ?? isAllowedModel)(model.data)))
-    return fail("invalid_request", { message: `"${model.data}" is not one of the free models with structured outputs.` })
+    return fail("invalid_request", { message: `"${model.data}" is not one of the models this app offers.` })
 
   if (!deps.callModel && !process.env.OPENROUTER_API_KEY) return fail("not_configured")
   if (!deps.callModel && !modelNames().every(isFreeModel)) {
@@ -309,14 +313,21 @@ export async function handleAssess(
   const debug = debugEnabled() ? trace : undefined
   try {
     // A chosen model runs alone (no fallback), so repeated test runs really use that model.
-    const caller = deps.callModel ?? openRouterCaller(undefined, model.data ? [model.data] : modelNames(), promptId)
+    const caller = deps.callModel ?? openRouterCaller(undefined, model.data ? [model.data] : modelNames(), promptId, reasoning.data)
     if (model.data) trace.models_requested = [model.data]
     const { assessment, analysis, attempts, model: answered } = await runAssessment(input.data, caller, undefined, trace, promptId)
+    // Reported by the provider, over all attempts; shows whether the switch was obeyed.
+    const reasoningTokens = trace.attempts.map((a) => a.tokens?.reasoning).filter((n): n is number => n != null)
     const body: AssessResult = {
       ok: true,
       assessment,
       ...(analysis ? { analysis } : {}),
-      meta: { model: answered ?? model.data ?? modelName(), prompt_version: promptId, attempts },
+      meta: {
+        model: answered ?? model.data ?? modelName(),
+        prompt_version: promptId,
+        attempts,
+        ...(reasoningTokens.length ? { reasoning_tokens: reasoningTokens.reduce((a, b) => a + b, 0) } : {}),
+      },
       ...(debug ? { debug } : {}),
     }
     return Response.json(body, { headers: { "Cache-Control": "no-store" } })

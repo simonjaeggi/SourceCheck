@@ -84,6 +84,8 @@ export type TestRunConfig = {
   models: string[]
   /** prompt id (see src/lib/prompts.ts) */
   prompt: string
+  /** the models' hidden reasoning, on or off */
+  reasoning: boolean
   runs: number
   thesis_context: string
   started_at: string
@@ -136,7 +138,7 @@ export function testRunCsv(results: RunResult[], works: OpenAlexWork[]): string 
   const byId = new Map(works.map((w) => [w.id, w]))
   const head = [
     "model", "run", "input_index", "work_id", "title", "doi", "requested_model", "answered_model", "prompt_version",
-    "status", "error_code", "attempts", "duration_ms", "assessed_at", "rate_limit_waits", "overall_verdict", "verdict_value", "score",
+    "status", "error_code", "attempts", "duration_ms", "assessed_at", "rate_limit_waits", "reasoning", "reasoning_tokens", "overall_verdict", "verdict_value", "score",
     ...METRICS.map((m) => `${m.key}_rating`),
     ...METRICS.map((m) => `${m.key}_value`),
   ]
@@ -147,7 +149,7 @@ export function testRunCsv(results: RunResult[], works: OpenAlexWork[]): string 
     return [
       r.model, r.run, r.input_index, r.work_id, r.title, r.doi, r.state.meta?.requested_model, r.state.meta?.model, r.state.meta?.prompt_version,
       r.state.status, r.state.status === "error" ? r.state.code : "", r.state.status === "done" ? r.state.attempts : "",
-      r.state.meta?.duration_ms, r.state.meta?.at, r.waits, a?.overall ?? "", a ? VERDICT_VALUE[a.overall] : "", score ?? "",
+      r.state.meta?.duration_ms, r.state.meta?.at, r.waits, r.state.meta?.reasoning == null ? "" : r.state.meta.reasoning ? "on" : "off", r.state.meta?.reasoning_tokens, a?.overall ?? "", a ? VERDICT_VALUE[a.overall] : "", score ?? "",
       ...METRICS.map((m) => a?.criteria[m.key].rating ?? ""),
       ...METRICS.map((m) => (a ? ratingValue(a.criteria[m.key].rating) ?? "" : "")),
     ]

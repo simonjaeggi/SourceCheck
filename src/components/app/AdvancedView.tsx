@@ -25,6 +25,7 @@ export type ResearchProps = {
   defaults: string[]
   model: string
   prompt: string
+  reasoning: boolean
   runner: ReturnType<typeof useTestRuns>
 }
 
@@ -69,6 +70,7 @@ export function AdvancedView({
           defaults={research.defaults}
           model={research.model}
           prompt={research.prompt}
+          reasoning={research.reasoning}
           runner={research.runner}
         />
       )}

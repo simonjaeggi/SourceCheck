@@ -196,7 +196,7 @@ export type AssessResult =
       assessment: AssessmentResponse
       /** the step-by-step analysis, for prompts that ask for one (chain of thought) */
       analysis?: string
-      meta: { model: string; prompt_version: string; attempts: number }
+      meta: { model: string; prompt_version: string; attempts: number; reasoning_tokens?: number }
       debug?: AssessDebug
     }
   | { ok: false; error: { code: AssessErrorCode; message: string; retry_after_s?: number }; debug?: AssessDebug }

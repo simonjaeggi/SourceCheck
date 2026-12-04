@@ -240,7 +240,7 @@ const tests: [string, () => Promise<void>][] = [
     assert.ok(!s.calls[0].some((m) => m.content.includes("vendor/good:free")), "the model name is not part of the case")
     const bad = await handleAssess(post({ ...validInput, model: "vendor/other:free" }), { callModel: stub().fn, rateLimit: allow, isAllowedModel: yes })
     assert.equal(bad.status, 400)
-    assert.match((await bad.json()).error.message, /not one of the free models/)
+    assert.match((await bad.json()).error.message, /not one of the models this app offers/)
     const odd = await handleAssess(post({ ...validInput, model: "x y; rm -rf" }), { callModel: stub().fn, rateLimit: allow, isAllowedModel: yes })
     assert.equal(odd.status, 400)
     const paid = await handleAssess(post({ ...validInput, model: "anthropic/claude-opus-5.5" }), { callModel: stub().fn, rateLimit: allow })
@@ -310,6 +310,30 @@ const tests: [string, () => Promise<void>][] = [
     assert.ok(sent[2].messages[0].content.includes("# How to work"), "the chain-of-thought system prompt is sent")
   }],
 
+  ["reasoning switch: sent to OpenRouter as on, off or not at all", async () => {
+    const sent: any[] = []
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async (_url: any, init: any) => {
+      sent.push(JSON.parse(init.body))
+      return Response.json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] })
+    }) as typeof fetch
+    try {
+      for (const r of [true, false, undefined]) await openRouterCaller("k", ["nvidia/nemotron-3.5-super-vl:free"], "v2.1", r)([{ role: "user", content: "x" }])
+    } finally {
+      globalThis.fetch = realFetch
+    }
+    assert.deepEqual(sent.map((b) => b.reasoning), [{ enabled: true }, { enabled: false }, undefined])
+  }],
+
+  ["reasoning switch: boolean only; reasoning tokens reach the API response", async () => {
+    const s = stub({ ...turn(validOutput), tokens: { reasoning: 0 } })
+    const res = await handleAssess(post({ ...validInput, reasoning: false }), { callModel: s.fn, rateLimit: allow })
+    assert.equal(res.status, 200)
+    assert.equal((await res.json()).meta.reasoning_tokens, 0)
+    const bad = await handleAssess(post({ ...validInput, reasoning: "off" }), { callModel: s.fn, rateLimit: allow })
+    assert.equal(bad.status, 400)
+  }],
+
   ["prompts: chain-of-thought analysis reaches the API response", async () => {
     const s = stub(turn({ analysis: "1. The thesis asks ... 4. Overall: not usable.", ...validOutput }))
     const res = await handleAssess(post({ ...validInput, prompt: "cot-1" }), { callModel: s.fn, rateLimit: allow })
@@ -332,17 +356,18 @@ const tests: [string, () => Promise<void>][] = [
     assert.ok(Object.keys(PROMPT_SPECS).length === PROMPTS.length)
   }],
 
-  ["model list: free models with structured outputs only, router last", async () => {
+  ["model list: only the offered models, while free and with structured outputs", async () => {
     resetModelCache()
     const data = [
-      { id: "b/one:free", name: "B One", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs", "response_format"] },
-      { id: "a/no-schema:free", name: "A", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["response_format"] },
+      { id: "particle-ai/particle-1:free", name: "Particle-1", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs", "response_format"] },
+      { id: "baidu/ernie-5.5-flash-preview:free", name: "ERNIE", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["response_format"] },
       { id: "c/paid", name: "C", pricing: { prompt: "0.000001", completion: "0.000002" }, supported_parameters: ["structured_outputs"] },
       { id: "openrouter/free", name: "Free router", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs"] },
-      { id: "a/two:free", name: "A Two", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs"] },
+      { id: "a/other:free", name: "Other", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs"] },
+      { id: "nvidia/nemotron-3.5-super-vl:free", name: "Nemotron", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs"] },
     ]
     const fetcher = (async () => Response.json({ data })) as unknown as typeof fetch
-    assert.deepEqual((await compatibleModels(fetcher)).map((m) => m.id), ["a/two:free", "b/one:free", "openrouter/free"])
+    assert.deepEqual((await compatibleModels(fetcher)).map((m) => m.id), ["nvidia/nemotron-3.5-super-vl:free", "particle-ai/particle-1:free"])
     const body = await (await handleModels(new Request("http://localhost/api/models"), { fetcher })).json()
     assert.equal(body.ok, true)
     assert.ok(Array.isArray(body.default) && body.default.length > 0)
