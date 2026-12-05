@@ -10,7 +10,7 @@ import { FEW_SHOT_EXAMPLES } from "../server/fewshot"
 import { PROMPT_SPECS } from "../server/prompt"
 import { AssessmentRequestSchema, RatingFirstResponseSchema } from "../src/lib/assessment"
 import { buildUserMessage } from "../server/prompt"
-import { checkRateLimit } from "../server/rateLimit"
+import { checkRateLimit, num } from "../server/rateLimit"
 import { compatibleModels, handleModels, resetModelCache } from "../server/models"
 import { PROMPT_TEXTS } from "../server/prompt"
 import { PROMPTS } from "../src/lib/prompts"
@@ -214,6 +214,23 @@ const tests: [string, () => Promise<void>][] = [
     assert.equal(res.status, 429)
     assert.ok(Number(res.headers.get("retry-after")) > 0)
     assert.equal(m.calls.length, 5, "the blocked request never reaches the model")
+  }],
+
+  ["rate limit: 0 or off turns a limit off; unset or invalid keeps the default", async () => {
+    assert.equal(num("0", 40), Infinity)
+    assert.equal(num(" OFF ", 40), Infinity)
+    assert.equal(num(undefined, 40), 40)
+    assert.equal(num("", 40), 40)
+    assert.equal(num("-3", 40), 40)
+    assert.equal(num("abc", 40), 40)
+    assert.equal(num("1000", 40), 1000)
+    const saved = process.env.RATE_LIMIT_PER_MINUTE
+    process.env.RATE_LIMIT_PER_MINUTE = "0"
+    try {
+      for (let i = 0; i < 8; i++) assert.equal((await checkRateLimit("192.0.2.78")).allowed, true)
+    } finally {
+      if (saved === undefined) delete process.env.RATE_LIMIT_PER_MINUTE; else process.env.RATE_LIMIT_PER_MINUTE = saved
+    }
   }],
 
   ["request without use_of_source is valid; the server adds today's date", async () => {

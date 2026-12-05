@@ -25,9 +25,9 @@ Set these in Vercel → Project → Settings → Environment Variables (locally:
 | `OPENALEX_API_KEY` | strongly recommended | Free key from openalex.org/settings/api ($1/day of credit, about 1,000 title searches). Without it every request shares an anonymous budget per IP and title searches get throttled quickly; on Vercel that IP is shared with other projects. |
 | `OPENROUTER_MODEL` | no | Free OpenRouter model id(s), comma-separated in fallback order. Default `nvidia/nemotron-3.5-super-vl:free`, then `baidu/ernie-5.5-flash-preview:free`. Must end in `:free` (or be `openrouter/free`) and support structured outputs; anything else is refused. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | for real rate limits | Set automatically when you add Upstash Redis from the Vercel Marketplace. Without them limits are per instance only. |
-| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_PER_DAY` / `GLOBAL_LIMIT_PER_DAY` | no | AI assessment. Defaults 5 / 40 per IP, 300 in total per day. Raise them (e.g. in `.env.local`) for long test runs. |
+| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_PER_DAY` / `GLOBAL_LIMIT_PER_DAY` | no | AI assessment. Defaults 5 / 40 per IP, 300 in total per day. Raise them for long test runs, or set `0` (or `off`) to turn a limit off. Unset or invalid values use the default. |
 | `ASSESS_DEBUG` | no | `1` sends the dev panel data (raw LLM output, zod issues, repair prompts) in production too. On by default in `npm run dev`, off in production. |
-| `LOOKUP_LIMIT_PER_MINUTE` / `LOOKUP_LIMIT_PER_DAY` | no | OpenAlex lookup. Defaults 6 / 60 per IP. |
+| `LOOKUP_LIMIT_PER_MINUTE` / `LOOKUP_LIMIT_PER_DAY` | no | OpenAlex lookup. Defaults 6 / 60 per IP; `0` or `off` turns a limit off. |
 
 How a lookup works (plain code, no AI): references with a DOI are fetched in one batch (`/works?filter=doi:…`);
 the rest are searched by title (`/works?search=…`) and only accepted when the found title matches the reference

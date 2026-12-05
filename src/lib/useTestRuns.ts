@@ -28,6 +28,8 @@ const IDLE: TestRunState = { config: null, works: [], results: [], total: 0, cur
 export function useTestRuns() {
   const [state, setState] = useState<TestRunState>(IDLE)
   const cancelled = useRef(false)
+  /** set by "Retry now": ends the current rate-limit wait early */
+  const skipWait = useRef(false)
   const running = state.config?.status === "running"
 
   /**
@@ -56,8 +58,9 @@ export function useTestRuns() {
             if (r.status === "error" && r.code === "rate_limited" && waits < MAX_WAITS) {
               waits++
               const until = Date.now() + (r.retryAfter ?? 30) * 1000
+              skipWait.current = false
               setState((s) => ({ ...s, waitingUntil: until }))
-              while (Date.now() < until && !cancelled.current) await new Promise((res) => setTimeout(res, 250))
+              while (Date.now() < until && !cancelled.current && !skipWait.current) await new Promise((res) => setTimeout(res, 250))
               setState((s) => ({ ...s, waitingUntil: null }))
               continue
             }
@@ -78,6 +81,7 @@ export function useTestRuns() {
     running,
     start,
     cancel: () => { cancelled.current = true },
+    retryNow: () => { skipWait.current = true },
     clear: () => { if (!running) setState(IDLE) },
   }
 }

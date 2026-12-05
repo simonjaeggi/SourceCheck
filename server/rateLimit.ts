@@ -6,7 +6,7 @@
  * KV_REST_API_TOKEN). Without it we fall back to per-instance memory, which
  * only limits bursts that hit the same instance, and log a warning.
  *
- * Limits are env-configurable:
+ * Limits are env-configurable; 0 or "off" turns that limit off:
  *   RATE_LIMIT_PER_MINUTE  per client IP (default 5)
  *   RATE_LIMIT_PER_DAY     per client IP (default 40)
  *   GLOBAL_LIMIT_PER_DAY   all clients together, caps daily spend (default 300)
@@ -21,9 +21,12 @@ export type Profile = "assess" | "lookup"
 type Window = { key: string; limit: number; ttlSeconds: number }
 export type RateLimitResult = { allowed: true } | { allowed: false; retryAfterSeconds: number }
 
-const num = (v: string | undefined, fallback: number) => {
-  const n = Number(v)
-  return Number.isFinite(n) && n > 0 ? n : fallback
+/** The limit from the env; unset or invalid = the default, 0 or "off" = no limit (Infinity). */
+export const num = (v: string | undefined, fallback: number) => {
+  const s = v?.trim().toLowerCase()
+  if (s === "0" || s === "off") return Infinity
+  const n = Number(s)
+  return s && Number.isFinite(n) && n > 0 ? n : fallback
 }
 
 function windowsFor(ip: string, now: number, profile: Profile): Window[] {
@@ -86,6 +89,7 @@ export async function checkRateLimit(ip: string, now = Date.now(), profile: Prof
   }
 
   for (const w of windowsFor(ip, now, profile)) {
+    if (w.limit === Infinity) continue
     // A store outage fails closed: better to refuse than to run up model costs.
     const count = url && token ? await incrRedis(url, token, w) : await incrMemory(w, now)
     if (count > w.limit) return { allowed: false, retryAfterSeconds: secondsUntilWindowEnds(w, now) }
