@@ -199,7 +199,22 @@ export type AssessResult =
       meta: { model: string; prompt_version: string; attempts: number; reasoning_tokens?: number }
       debug?: AssessDebug
     }
-  | { ok: false; error: { code: AssessErrorCode; message: string; retry_after_s?: number }; debug?: AssessDebug }
+  | { ok: false; error: { code: AssessErrorCode; message: string; retry_after_s?: number; limit_source?: LimitSource; provider?: string }; debug?: AssessDebug }
+
+/** Which limit a "rate_limited" answer comes from. */
+export const LIMIT_SOURCES = {
+  sourcecheck_minute: "SourceCheck's limit per minute",
+  sourcecheck_day: "SourceCheck's daily limit",
+  sourcecheck_global: "SourceCheck's daily limit for all users",
+  openrouter: "OpenRouter's rate limit",
+  openrouter_daily: "OpenRouter's daily limit for free models",
+  provider: "the model provider (busy)",
+} as const
+export type LimitSource = keyof typeof LIMIT_SOURCES
+export const limitLabel = (source?: string, provider?: string) =>
+  source && source in LIMIT_SOURCES
+    ? source === "provider" && provider ? `the model provider ${provider} (busy)` : LIMIT_SOURCES[source as LimitSource]
+    : "an unknown limit"
 
 /** Messages the UI shows for each error code. */
 export const ERROR_MESSAGES: Record<AssessErrorCode, string> = {

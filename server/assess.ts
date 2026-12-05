@@ -17,6 +17,8 @@ import {
   type AssessResult,
   type AssessmentRequest,
   type AssessmentResponse,
+  limitLabel,
+  type LimitSource,
 } from "../src/lib/assessment.js"
 import { PROMPT_SPECS, PROMPT_VERSION, buildRepairMessage, buildUserMessage } from "./prompt.js"
 import { PromptIdSchema, type PromptId } from "../src/lib/prompts.js"
@@ -76,10 +78,38 @@ export class PaidModelError extends Error {
 }
 
 /** HTTP failure from OpenRouter, mapped to an error code in handleAssess. */
+/** What a 429 from OpenRouter means: which limit, how long to wait, which provider. */
+export type UpstreamLimit = { source: LimitSource; retryAfter: number; provider?: string }
+
 export class UpstreamError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public limit?: UpstreamLimit) {
     super(message)
   }
+}
+
+/** Shortest wait we pass on: retrying sooner only uses up SourceCheck's own per-minute limit. */
+const MIN_RETRY_S = 10
+
+/**
+ * Reads OpenRouter's rate-limit answer. Its daily cap for free models waits until the
+ * reset; a busy provider or OpenRouter's short-term limit waits what it suggests
+ * (Retry-After), at least MIN_RETRY_S and at most a minute.
+ */
+export function upstreamLimit(message: string, metadata: any, header: (name: string) => string | null | undefined, now = Date.now()): UpstreamLimit {
+  const text = `${message} ${typeof metadata?.raw === "string" ? metadata.raw : ""}`
+  // OpenRouter sends these as response headers, or copies them into the error's metadata
+  const get = (name: string) => header(name) ?? metadata?.headers?.[name]
+  if (/per[- ]day/i.test(text)) {
+    let reset = Number(get("X-RateLimit-Reset"))
+    if (reset > 0 && reset < 1e12) reset *= 1000 // seconds, not milliseconds
+    const midnight = Math.ceil((now + 1) / 86_400_000) * 86_400_000
+    return { source: "openrouter_daily", retryAfter: Math.max(1, Math.ceil(((reset > now ? reset : midnight) - now) / 1000)) }
+  }
+  const suggested = Number(metadata?.retry_after_seconds ?? get("Retry-After"))
+  const retryAfter = Math.min(60, Math.max(MIN_RETRY_S, suggested > 0 ? Math.ceil(suggested) : 30))
+  const upstream = /upstream/i.test(text) || String(metadata?.limit_source ?? "").startsWith("upstream")
+  const provider = typeof metadata?.provider_name === "string" ? metadata.provider_name : undefined
+  return { source: upstream ? "provider" : "openrouter", retryAfter, ...(upstream && provider ? { provider } : {}) }
 }
 
 export function openRouterCaller(apiKey = process.env.OPENROUTER_API_KEY ?? "", models: string | string[] = modelNames(), prompt: PromptId = PROMPT_VERSION, reasoning?: boolean): CallModel {
@@ -109,7 +139,9 @@ export function openRouterCaller(apiKey = process.env.OPENROUTER_API_KEY ?? "", 
     const body: any = await res.json().catch(() => null)
     if (!res.ok || body?.error) {
       const status = body?.error?.code && typeof body.error.code === "number" ? body.error.code : res.status
-      throw new UpstreamError(status, body?.error?.message ?? `OpenRouter returned ${res.status}`)
+      const message = body?.error?.message ?? `OpenRouter returned ${res.status}`
+      const metadata = body?.error?.metadata
+      throw new UpstreamError(status, message, status === 429 ? upstreamLimit(message, metadata, (name) => res.headers.get(name)) : undefined)
     }
     const choice = body?.choices?.[0]
     const u = body?.usage
@@ -233,10 +265,16 @@ const STATUS: Record<AssessErrorCode, number> = {
   upstream_error: 502,
 }
 
-function fail(code: AssessErrorCode, opts: { message?: string; retryAfter?: number; debug?: AssessDebug } = {}) {
+function fail(code: AssessErrorCode, opts: { message?: string; retryAfter?: number; source?: LimitSource; provider?: string; debug?: AssessDebug } = {}) {
   const body: AssessResult = {
     ok: false,
-    error: { code, message: opts.message ?? ERROR_MESSAGES[code], ...(opts.retryAfter ? { retry_after_s: opts.retryAfter } : {}) },
+    error: {
+      code,
+      message: opts.message ?? (opts.source ? `${ERROR_MESSAGES[code]} Limit: ${limitLabel(opts.source, opts.provider)}.` : ERROR_MESSAGES[code]),
+      ...(opts.retryAfter ? { retry_after_s: opts.retryAfter } : {}),
+      ...(opts.source ? { limit_source: opts.source } : {}),
+      ...(opts.provider ? { provider: opts.provider } : {}),
+    },
     ...(opts.debug ? { debug: opts.debug } : {}),
   }
   const headers: Record<string, string> = { "Cache-Control": "no-store" }
@@ -303,7 +341,7 @@ export async function handleAssess(
 
   try {
     const limit = await (deps.rateLimit ?? checkRateLimit)(clientIp(request))
-    if (!limit.allowed) return fail("rate_limited", { retryAfter: limit.retryAfterSeconds })
+    if (!limit.allowed) return fail("rate_limited", { retryAfter: limit.retryAfterSeconds, source: `sourcecheck_${limit.window}` })
   } catch (e) {
     console.error("[assess] rate limit store failed", e)
     return fail("upstream_error")
@@ -335,7 +373,10 @@ export async function handleAssess(
     if (e instanceof AssessError) return fail(e.code, { message: e.message, debug })
     if (e instanceof UpstreamError) {
       console.error(`[assess] OpenRouter ${e.status}: ${e.message}`)
-      if (e.status === 429) return fail("rate_limited", { retryAfter: 30, debug })
+      if (e.status === 429) {
+        const l = e.limit ?? { source: "openrouter" as const, retryAfter: 30 }
+        return fail("rate_limited", { retryAfter: l.retryAfter, source: l.source, provider: l.provider, debug })
+      }
       if (e.status === 401 || e.status === 403) return fail("not_configured", { debug })
     }
     console.error("[assess] model call failed", e)

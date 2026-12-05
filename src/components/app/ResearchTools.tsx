@@ -77,7 +77,10 @@ export function ExportPanel({ works, assess, context, web }: { works: OpenAlexWo
 
 const fmt = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000))
-  return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`
+  if (s < 60) return `${s} s`
+  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`
+  const min = Math.round(s / 60)
+  return `${Math.floor(min / 60)} h ${min % 60} min`
 }
 
 export function TestRunPanel({
@@ -253,7 +256,7 @@ export function TestRunPanel({
               <p className="text-muted-foreground flex items-center gap-1.5 truncate">
                 <Loader2 className="size-3 shrink-0 animate-spin" />
                 {state.waitingUntil
-                  ? `${state.waitReason === "offline" ? "Connection lost; trying again" : state.waitReason === "server" ? "Server error; trying again" : "Rate limited; continuing"} in ${fmt(Math.max(0, state.waitingUntil - now))}`
+                  ? `${state.waitReason === "offline" ? "Connection lost; trying again" : state.waitReason === "server" ? "Server error; trying again" : `Rate limit: ${state.waitDetail ?? "unknown"}; continuing`} in ${fmt(Math.max(0, state.waitingUntil - now))}`
                   : `Run ${state.current.run} of ${state.config.runs} · ${short(state.current.model)}${state.config.models.length > 1 ? ` (model ${state.current.modelIndex} of ${state.config.models.length})` : ""} · paper ${state.current.paper} of ${state.works.length}: ${state.current.title}`}
                 {state.waitingUntil && (
                   <button type="button" className="text-foreground ml-1 shrink-0 underline underline-offset-2" onClick={runner.retryNow}>

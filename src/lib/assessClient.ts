@@ -26,7 +26,9 @@ export type AssessState =
   | { status: "done"; assessment: AssessmentResponse; attempts: number; context: string; debug?: AssessDebug; meta?: AssessMeta; analysis?: string }
   | { status: "error"; code: AssessErrorCode; message: string; debug?: AssessDebug; meta?: AssessMeta; retryAfter?: number
       /** the request never reached the server (no connection); the assessment itself did not fail */
-      network?: boolean }
+      network?: boolean
+      /** for rate_limited: which limit was hit (see LIMIT_SOURCES), and the busy provider if known */
+      limitSource?: string; provider?: string }
 
 /** Why the thesis context cannot be sent yet, or null when it is fine. */
 export function contextProblem(context: string): string | null {
@@ -125,9 +127,15 @@ export async function requestAssessment(work: OpenAlexWork, context: string, mod
     return { status: "error", code: "model_output_invalid", message: ERROR_MESSAGES.model_output_invalid, debug, meta: m }
   }
   const code: AssessErrorCode = body?.error?.code in ERROR_MESSAGES ? body.error.code : "upstream_error"
-  // The server's own message can be more specific (e.g. an unknown model).
-  const message = code === "invalid_request" && typeof body?.error?.message === "string" ? body.error.message : ERROR_MESSAGES[code]
-  return { status: "error", code, message, debug, meta: meta(), ...(body?.error?.retry_after_s ? { retryAfter: Number(body.error.retry_after_s) } : {}) }
+  // The server's own message can be more specific (an unknown model, which limit was hit).
+  const message = (code === "invalid_request" || code === "rate_limited") && typeof body?.error?.message === "string" ? body.error.message : ERROR_MESSAGES[code]
+  const e = body?.error ?? {}
+  return {
+    status: "error", code, message, debug, meta: meta(),
+    ...(e.retry_after_s ? { retryAfter: Number(e.retry_after_s) } : {}),
+    ...(typeof e.limit_source === "string" ? { limitSource: e.limit_source } : {}),
+    ...(typeof e.provider === "string" ? { provider: e.provider } : {}),
+  }
 }
 
 // ── Models ───────────────────────────────────────────────────────────────────

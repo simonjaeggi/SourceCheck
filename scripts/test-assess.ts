@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
 import { AssessmentResponseSchema, type AssessmentRequest, type AssessmentResponse } from "../src/lib/assessment"
-import { OUTPUT_SCHEMA, PaidModelError, UpstreamError, handleAssess, openRouterCaller, outputSchemaFor, parseModelOutput, type CallModel, type ModelTurn } from "../server/assess"
+import { OUTPUT_SCHEMA, PaidModelError, UpstreamError, upstreamLimit, handleAssess, openRouterCaller, outputSchemaFor, parseModelOutput, type CallModel, type ModelTurn } from "../server/assess"
 import { FEW_SHOT_EXAMPLES } from "../server/fewshot"
 import { PROMPT_SPECS } from "../server/prompt"
 import { AssessmentRequestSchema, RatingFirstResponseSchema } from "../src/lib/assessment"
@@ -214,6 +214,42 @@ const tests: [string, () => Promise<void>][] = [
     assert.equal(res.status, 429)
     assert.ok(Number(res.headers.get("retry-after")) > 0)
     assert.equal(m.calls.length, 5, "the blocked request never reaches the model")
+    const err = (await res.json()).error
+    assert.equal(err.limit_source, "sourcecheck_minute")
+    assert.match(err.message, /SourceCheck's limit per minute/)
+  }],
+
+  ["OpenRouter rate limits: which limit, and how long to wait", async () => {
+    const none = () => undefined
+    // a busy provider, as OpenRouter actually reports it (retry after 1 s → our minimum of 10 s)
+    const busy = { raw: "particle-ai/particle-1:free is temporarily rate-limited upstream. Please retry shortly.", provider_name: "Particle AI", limit_source: "upstream_provider_shared_pool", retry_after_seconds: 1 }
+    assert.deepEqual(upstreamLimit("Provider returned error", busy, none), { source: "provider", retryAfter: 10, provider: "Particle AI" })
+    // OpenRouter's own short-term limit: its Retry-After, capped at a minute; nothing given → 30 s
+    assert.deepEqual(upstreamLimit("Rate limit exceeded", {}, (h) => (h === "Retry-After" ? "45" : null)), { source: "openrouter", retryAfter: 45 })
+    assert.deepEqual(upstreamLimit("Rate limit exceeded", {}, (h) => (h === "Retry-After" ? "600" : null)), { source: "openrouter", retryAfter: 60 })
+    assert.deepEqual(upstreamLimit("Rate limit exceeded", undefined, none), { source: "openrouter", retryAfter: 30 })
+    // the daily cap for free models: wait until OpenRouter's reset (ms or s), else until midnight UTC
+    const now = Date.parse("2026-12-05T17:00:00.000Z")
+    const daily = "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day"
+    assert.deepEqual(upstreamLimit(daily, { headers: { "X-RateLimit-Reset": String(now + 3_600_000) } }, none, now), { source: "openrouter_daily", retryAfter: 3600 })
+    assert.deepEqual(upstreamLimit(daily, {}, (h) => (h === "X-RateLimit-Reset" ? String(now / 1000 + 60) : null), now), { source: "openrouter_daily", retryAfter: 60 })
+    assert.deepEqual(upstreamLimit(daily, {}, none, now), { source: "openrouter_daily", retryAfter: 7 * 3600 })
+
+    // the caller reads OpenRouter's answer, and the handler passes it on
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async () => Response.json({ error: { message: "Provider returned error", code: 429, metadata: busy } }, { status: 429 })) as typeof fetch
+    try {
+      await assert.rejects(openRouterCaller("k", ["particle-ai/particle-1:free"])([{ role: "user", content: "x" }]), (e: any) => e instanceof UpstreamError && e.limit?.source === "provider" && e.limit.retryAfter === 10)
+    } finally {
+      globalThis.fetch = realFetch
+    }
+    const throwing: CallModel = async () => { throw new UpstreamError(429, "Provider returned error", upstreamLimit("Provider returned error", busy, none)) }
+    const res = await handleAssess(post(validInput), { callModel: throwing, rateLimit: allow })
+    assert.equal(res.status, 429)
+    assert.equal(res.headers.get("retry-after"), "10")
+    const err = (await res.json()).error
+    assert.deepEqual([err.limit_source, err.provider, err.retry_after_s], ["provider", "Particle AI", 10])
+    assert.match(err.message, /the model provider Particle AI \(busy\)/)
   }],
 
   ["rate limit: 0 or off turns a limit off; unset or invalid keeps the default", async () => {

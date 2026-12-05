@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react"
 import type { OpenAlexWork } from "@/data/types"
 import { requestAssessment } from "@/lib/assessClient"
+import { limitLabel } from "@/lib/assessment"
 import type { RunResult, TestRunConfig } from "@/lib/exportData"
 
 /** Waits per job before giving up on it (each wait is what the server asked for, ~30–60 s). */
@@ -30,9 +31,11 @@ export type TestRunState = {
   /** epoch ms until which the run waits before trying the same job again */
   waitingUntil: number | null
   waitReason: WaitReason | null
+  /** for a rate limit: which one, in words */
+  waitDetail: string | null
 }
 
-const IDLE: TestRunState = { config: null, works: [], results: [], total: 0, current: null, waitingUntil: null, waitReason: null }
+const IDLE: TestRunState = { config: null, works: [], results: [], total: 0, current: null, waitingUntil: null, waitReason: null, waitDetail: null }
 
 export function useTestRuns() {
   const [state, setState] = useState<TestRunState>(IDLE)
@@ -57,9 +60,9 @@ export function useTestRuns() {
     cancelled.current = false
     const config: TestRunConfig = { models, prompt, reasoning, runs, thesis_context: context.trim(), started_at: new Date().toISOString(), status: "running" }
     const results: RunResult[] = []
-    setState({ config, works, results: [], total: works.length * runs * models.length, current: null, waitingUntil: null, waitReason: null })
+    setState({ config, works, results: [], total: works.length * runs * models.length, current: null, waitingUntil: null, waitReason: null, waitDetail: null })
     const finish = (status: TestRunConfig["status"], stop_reason?: string) =>
-      setState((s) => ({ ...s, current: null, waitingUntil: null, waitReason: null, config: { ...s.config!, status, finished_at: new Date().toISOString(), ...(stop_reason ? { stop_reason } : {}) } }))
+      setState((s) => ({ ...s, current: null, waitingUntil: null, waitReason: null, waitDetail: null, config: { ...s.config!, status, finished_at: new Date().toISOString(), ...(stop_reason ? { stop_reason } : {}) } }))
 
     for (let run = 1; run <= runs; run++) {
       for (let m = 0; m < models.length; m++) {
@@ -73,20 +76,20 @@ export function useTestRuns() {
           for (;;) {
             if (cancelled.current) return finish("cancelled")
             const r = await requestAssessment(w, context, model, prompt, reasoning)
-            let wait: { ms: number; reason: WaitReason } | null = null
+            let wait: { ms: number; reason: WaitReason; detail?: string } | null = null
             if (r.status === "error") {
               if (r.network) wait = { ms: offlineWait(offline++), reason: "offline" }
-              else if (r.code === "rate_limited" && waits < MAX_WAITS) { waits++; wait = { ms: (r.retryAfter ?? 30) * 1000, reason: "rate_limit" } }
+              else if (r.code === "rate_limited" && waits < MAX_WAITS) { waits++; wait = { ms: (r.retryAfter ?? 30) * 1000, reason: "rate_limit", detail: limitLabel(r.limitSource, r.provider) } }
               else if (r.code === "upstream_error" && serverRetries < SERVER_RETRIES) { serverRetries++; wait = { ms: 30_000, reason: "server" } }
             }
             if (wait) {
               const until = Date.now() + wait.ms
               skipWait.current = false
               waitingFor.current = wait.reason
-              setState((s) => ({ ...s, waitingUntil: until, waitReason: wait.reason }))
+              setState((s) => ({ ...s, waitingUntil: until, waitReason: wait.reason, waitDetail: wait.detail ?? null }))
               while (Date.now() < until && !cancelled.current && !skipWait.current) await new Promise((res) => setTimeout(res, 250))
               waitingFor.current = null
-              setState((s) => ({ ...s, waitingUntil: null, waitReason: null }))
+              setState((s) => ({ ...s, waitingUntil: null, waitReason: null, waitDetail: null }))
               continue
             }
             results.push({ model, run, input_index: w._sourcecheck.input_index ?? null, work_id: w.id, title: w.display_name, doi: w.doi, state: r, waits })

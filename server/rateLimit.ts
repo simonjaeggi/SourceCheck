@@ -18,8 +18,10 @@
 
 export type Profile = "assess" | "lookup"
 
-type Window = { key: string; limit: number; ttlSeconds: number }
-export type RateLimitResult = { allowed: true } | { allowed: false; retryAfterSeconds: number }
+/** Which of the app's own limits a window is. */
+export type WindowName = "minute" | "day" | "global"
+type Window = { key: string; limit: number; ttlSeconds: number; name: WindowName }
+export type RateLimitResult = { allowed: true } | { allowed: false; retryAfterSeconds: number; window: WindowName }
 
 /** The limit from the env; unset or invalid = the default, 0 or "off" = no limit (Infinity). */
 export const num = (v: string | undefined, fallback: number) => {
@@ -34,13 +36,13 @@ function windowsFor(ip: string, now: number, profile: Profile): Window[] {
   const day = Math.floor(now / 86_400_000)
   if (profile === "lookup")
     return [
-      { key: `rl:lookup:ip:${ip}:m:${minute}`, limit: num(process.env.LOOKUP_LIMIT_PER_MINUTE, 6), ttlSeconds: 60 },
-      { key: `rl:lookup:ip:${ip}:d:${day}`, limit: num(process.env.LOOKUP_LIMIT_PER_DAY, 60), ttlSeconds: 86_400 },
+      { key: `rl:lookup:ip:${ip}:m:${minute}`, limit: num(process.env.LOOKUP_LIMIT_PER_MINUTE, 6), ttlSeconds: 60, name: "minute" },
+      { key: `rl:lookup:ip:${ip}:d:${day}`, limit: num(process.env.LOOKUP_LIMIT_PER_DAY, 60), ttlSeconds: 86_400, name: "day" },
     ]
   return [
-    { key: `rl:ip:${ip}:m:${minute}`, limit: num(process.env.RATE_LIMIT_PER_MINUTE, 5), ttlSeconds: 60 },
-    { key: `rl:ip:${ip}:d:${day}`, limit: num(process.env.RATE_LIMIT_PER_DAY, 40), ttlSeconds: 86_400 },
-    { key: `rl:all:d:${day}`, limit: num(process.env.GLOBAL_LIMIT_PER_DAY, 300), ttlSeconds: 86_400 },
+    { key: `rl:ip:${ip}:m:${minute}`, limit: num(process.env.RATE_LIMIT_PER_MINUTE, 5), ttlSeconds: 60, name: "minute" },
+    { key: `rl:ip:${ip}:d:${day}`, limit: num(process.env.RATE_LIMIT_PER_DAY, 40), ttlSeconds: 86_400, name: "day" },
+    { key: `rl:all:d:${day}`, limit: num(process.env.GLOBAL_LIMIT_PER_DAY, 300), ttlSeconds: 86_400, name: "global" },
   ]
 }
 
@@ -92,7 +94,7 @@ export async function checkRateLimit(ip: string, now = Date.now(), profile: Prof
     if (w.limit === Infinity) continue
     // A store outage fails closed: better to refuse than to run up model costs.
     const count = url && token ? await incrRedis(url, token, w) : await incrMemory(w, now)
-    if (count > w.limit) return { allowed: false, retryAfterSeconds: secondsUntilWindowEnds(w, now) }
+    if (count > w.limit) return { allowed: false, retryAfterSeconds: secondsUntilWindowEnds(w, now), window: w.name }
   }
   return { allowed: true }
 }
