@@ -10,6 +10,7 @@ import { checkRateLimit } from "../server/rateLimit"
 import { scoreWork } from "../src/lib/scoring"
 import { buildRequest } from "../src/lib/assessClient"
 import { applyPrefilled, cleanDetails, guessTitle, manualWork, toUnmatched } from "../src/lib/details"
+import { configConflicts, duplicates, groupOf, mergeRunFiles, parseRunFile, type Row } from "../src/lib/runFiles"
 import { paperRecord, stats, testRunCsv, testRunExport, testRunSummaryCsv, type RunResult } from "../src/lib/exportData"
 
 const APA = "Zamfirescu-Pereira, J. D., et al. (2023). Why Johnny can't prompt: How non-AI experts try (and fail) to design LLM prompts. CHI '23."
@@ -241,6 +242,84 @@ const tests: [string, () => Promise<void> | void][] = [
     assert.match(multi[4][0], /\(model vendor\/m:free\)$/)
     assert.match(multi[9][0], /\(model other\/x:free\)$/)
   }],
+  ["combine runs: read exports, drop and renumber results, write the same format", () => {
+    const works = [0, 1].map((i) => manualWork({ reference: `Ref ${i}`, index: i, reason: "no_confident_match" }, { title: `Paper ${i}` }))
+    const assessment = { criteria: {}, overall: "suitable", decisive_reasons: ["x"], advice: [] } as any
+    const res = (model: string, run: number, w: (typeof works)[number]): RunResult => ({
+      model, run, input_index: w._sourcecheck.input_index ?? null, work_id: w.id, title: w.display_name, doi: null, waits: 0,
+      state: { status: "done", assessment, attempts: 1, context: "ctx", meta: { model, requested_model: model, prompt_version: "zs-1", reasoning: true, at: "2026-12-05T10:00:00.000Z", duration_ms: 1000 } },
+    })
+    const cfg = (models: string[], runs: number, started: string, status: "done" | "stopped") =>
+      ({ models, prompt: "zs-1", reasoning: true, runs, thesis_context: "ctx", started_at: started, finished_at: started.replace("10:", "11:"), status, ...(status === "stopped" ? { stop_reason: "x" } : {}) })
+    // file A: two models, repeats 1–2 (a stopped run); file B: model b alone, one repeat that should become repeat 2
+    const a = JSON.stringify(testRunExport(cfg(["v/a:free", "v/b:free"], 5, "2026-12-05T10:00:00.000Z", "stopped"), works, [res("v/a:free", 1, works[0]), res("v/b:free", 1, works[0]), res("v/a:free", 2, works[0]), res("v/b:free", 2, works[0])]))
+    const b = JSON.stringify(testRunExport(cfg(["v/b:free"], 1, "2026-12-06T10:00:00.000Z", "done"), works, [res("v/b:free", 1, works[1])]))
+    const pa = parseRunFile(a), pb = parseRunFile(b)
+    assert.ok(pa.ok && pb.ok)
+    assert.deepEqual(parseRunFile("{"), { ok: false, error: "not valid JSON" })
+    assert.equal((parseRunFile(JSON.stringify({ app: "SourceCheck", kind: "papers" })) as any).error, "a paper export, not a test run")
+    const files = [pa.file, pb.file]
+    assert.deepEqual(configConflicts(files), [])
+    assert.deepEqual(configConflicts([pa.file, { ...pb.file, config: { ...pb.file.config, reasoning: false } }]), ["reasoning"])
+    const rows: Row[] = files.flatMap((f, fi) => f.results.map((result, index) => ({ id: `${fi}:${index}`, file: String(fi), index, result })))
+    const edits: Record<string, number> = { "1:0": 2 }
+    const runOf = (r: Row) => edits[r.id] ?? r.result.run
+    assert.equal(groupOf(rows[4], "run", runOf(rows[4]), () => ""), "Repeat 2")
+    assert.equal(groupOf(rows[4], "paper", 2, () => ""), "2. Paper 1")
+    // keep A's repeat 1 and B's renumbered result: drop A's repeat 2
+    const kept = rows.filter((r) => r.result.run === 1 || r.file === "1")
+    assert.equal(duplicates(rows, runOf).size, 0)
+    assert.deepEqual([...duplicates([rows[0], { ...rows[0], id: "copy" }], runOf)], [rows[0].id, "copy"], "same model, repeat and paper twice")
+    const merged = mergeRunFiles(files, kept, runOf, new Date("2026-12-07T00:00:00.000Z"))
+    assert.deepEqual(Object.keys(merged), Object.keys(JSON.parse(a)), "same top-level fields as an export")
+    assert.deepEqual(merged.results.map((r) => [r.requested_model, r.run, r.input_index]), [["v/a:free", 1, 0], ["v/b:free", 1, 0], ["v/b:free", 2, 1]])
+    assert.deepEqual(merged.config.models, ["v/a:free", "v/b:free"])
+    assert.equal(merged.config.runs, 2)
+    assert.equal(merged.config.started_at, "2026-12-05T10:00:00.000Z")
+    assert.equal(merged.config.finished_at, "2026-12-06T11:00:00.000Z")
+    assert.equal(merged.config.status, "stopped", "results are missing: a, repeat 2, and paper 1 of a and b")
+    assert.match(merged.config.stop_reason ?? "", /5 results missing/)
+    // complete: a stopped file plus the follow-up that fills the gap → done
+    const full = rows.filter((r) => !(r.file === "0" && r.result.run === 2))
+    const fill: Row[] = [res("v/a:free", 1, works[1]), res("v/b:free", 1, works[1])].map((x, i) => ({ id: `f${i}`, file: "9", index: i, result: JSON.parse(JSON.stringify(testRunExport(cfg(["v/a:free"], 1, "2026-12-06T10:00:00.000Z", "done"), works, [x]))).results[0] }))
+    const complete = mergeRunFiles(files, [...full.filter((r) => r.file === "0"), ...fill], (r) => r.result.run)
+    assert.equal(complete.config.status, "done")
+    assert.equal(complete.config.stop_reason, undefined)
+    assert.deepEqual(merged.papers.map((p) => p.work_id), ["manual:0", "manual:1"])
+    assert.deepEqual(merged.prompt_versions, ["zs-1"])
+    assert.ok(parseRunFile(JSON.stringify(merged)).ok, "the merged file can be loaded again")
+  }],
+
+  ["combine runs: an unchanged file comes back unchanged; old exports are converted", () => {
+    const works = [0, 1, 2].map((i) => manualWork({ reference: `Ref ${i} – “Zürich”`, index: i, reason: "no_confident_match" }, { title: `Paper ${i}` }))
+    const ordered = [works[0], works[2], works[1]] // a run uses the order of the source list, not the paper number
+    const results: RunResult[] = []
+    for (const run of [1, 2]) for (const model of ["v/a:free", "v/b:free"]) for (const w of ordered)
+      results.push({
+        model, run, input_index: w._sourcecheck.input_index ?? null, work_id: w.id, title: w.display_name, doi: null, waits: run - 1,
+        state: run === 2 && model === "v/b:free" && w === works[2]
+          ? { status: "error", code: "rate_limited", message: "busy", meta: { requested_model: model, at: "2026-12-05T10:00:00.000Z", duration_ms: 300 } }
+          : { status: "done", assessment: { criteria: { relevance: { rating: "good", reason: "Fits “the” question – 100%." } }, overall: "suitable", decisive_reasons: ["x"], advice: [] } as any, attempts: 2, context: "ctx", meta: { model, requested_model: model, prompt_version: "fs-1", reasoning: false, reasoning_tokens: 0, at: "2026-12-05T10:00:00.000Z", duration_ms: 12345 } },
+      })
+    const exp = testRunExport({ models: ["v/a:free", "v/b:free"], prompt: "fs-1", reasoning: false, runs: 2, thesis_context: "ctx", started_at: "2026-12-05T10:00:00.000Z", finished_at: "2026-12-05T11:00:00.000Z", status: "done" }, ordered, results)
+    const orig = JSON.parse(JSON.stringify(exp))
+    const p = parseRunFile(JSON.stringify(exp))
+    assert.ok(p.ok)
+    const rows: Row[] = p.file.results.map((result, index) => ({ id: String(index), file: "0", index, result }))
+    const back = JSON.parse(JSON.stringify(mergeRunFiles([p.file], rows, (r) => r.result.run, new Date(exp.exported_at))))
+    assert.deepEqual(back, orig, "everything identical, order included")
+    // split in two files and combined again: the same
+    const f1 = { ...p.file, results: p.file.results.slice(0, 5) }, f2 = { ...p.file, results: p.file.results.slice(5) }
+    const two: Row[] = [f1, f2].flatMap((f, fi) => f.results.map((result, index) => ({ id: `${fi}:${index}`, file: String(fi), index, result })))
+    assert.deepEqual(JSON.parse(JSON.stringify(mergeRunFiles([f1, f2], two, (r) => r.result.run, new Date(exp.exported_at)))), orig)
+    // an export from before several models: "model" becomes "models"
+    const { models, ...rest } = orig.config
+    const old = parseRunFile(JSON.stringify({ ...orig, config: { model: models[0], ...rest } }))
+    assert.ok(old.ok)
+    assert.deepEqual(old.file.config.models, ["v/a:free"])
+    assert.equal("model" in old.file.config, false)
+  }],
+
   ["details: they replace OpenAlex facts one by one; empty fields keep OpenAlex", async () => {
     const s = stub({ search: () => [raw({ id: "W-j", display_name: "Why Johnny Can’t Prompt: How Non-AI Experts Try (and Fail) to Design LLM Prompts" })] })
     const [w] = (await lookupReferences([APA], s.fn)).works

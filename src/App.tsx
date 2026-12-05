@@ -45,6 +45,7 @@ const loadCommand = () => import("@/components/app/CommandMenu")
 const PaperDetailSheet = lazy(() => loadSheet().then((m) => ({ default: m.PaperDetailSheet })))
 const CompareView = lazy(() => loadCompare().then((m) => ({ default: m.CompareView })))
 const AdvancedView = lazy(() => loadAdvanced().then((m) => ({ default: m.AdvancedView })))
+const RunFilesPanel = lazy(() => import("@/components/app/RunFilesPanel").then((m) => ({ default: m.RunFilesPanel })))
 const CommandMenu = lazy(() => loadCommand().then((m) => ({ default: m.CommandMenu })))
 // The guide brings the diagram library with it, so it only loads when opened.
 const HowItWorks = lazy(() => import("@/components/app/HowItWorks").then((m) => ({ default: m.HowItWorks })))
@@ -88,7 +89,7 @@ export default function App() {
   const [filter, setFilter] = useState<Signal | "all" | "pending">("all")
   /** web sources are listed (not assessed); this hides them */
   const [showWeb, setShowWeb] = useState(true)
-  const [views, setViews] = useState<AdvancedViews>({ exports: true, testRuns: true, timeline: false, apiFields: false })
+  const [views, setViews] = useState<AdvancedViews>({ exports: true, testRuns: true, runFiles: false, timeline: false, apiFields: false })
   /** "" = the server's default models; otherwise one free model, remembered in this browser */
   const [model, setModelState] = useState<string>(() => { try { return localStorage.getItem("sourcecheck-model") ?? "" } catch { return "" } })
   const setModel = (id: string) => { setModelState(id); try { localStorage.setItem("sourcecheck-model", id) } catch { /* private mode */ } }
@@ -569,7 +570,16 @@ export default function App() {
 
               {loading && <LoadingState n={refCount} />}
 
-              {!loading && !results && <EmptyState onExample={loadExample} />}
+              {!loading && !results && tab !== "advanced" && <EmptyState onExample={loadExample} />}
+              {/* combining run files needs no sources; the other advanced views do */}
+              {!loading && !results && tab === "advanced" && (
+                <div className="flex flex-col gap-3">
+                  <p className="text-muted-foreground text-sm">The other advanced views appear once sources are checked.</p>
+                  <Suspense fallback={<ViewFallback />}>
+                    <RunFilesPanel />
+                  </Suspense>
+                </div>
+              )}
 
               {!loading && results && (
                 <>

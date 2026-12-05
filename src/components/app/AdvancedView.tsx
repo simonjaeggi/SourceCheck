@@ -1,3 +1,4 @@
+import { RunFilesPanel } from "@/components/app/RunFilesPanel"
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Legend } from "recharts"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
@@ -11,7 +12,7 @@ import type { AssessState, ModelOption } from "@/lib/assessClient"
 import type { Unmatched } from "@/lib/lookup"
 import type { useTestRuns } from "@/lib/useTestRuns"
 
-export type AdvancedViews = { exports: boolean; testRuns: boolean; timeline: boolean; apiFields: boolean }
+export type AdvancedViews = { exports: boolean; testRuns: boolean; runFiles: boolean; timeline: boolean; apiFields: boolean }
 
 /** Data for the export and test-run tools. */
 export type ResearchProps = {
@@ -32,6 +33,7 @@ export type ResearchProps = {
 const VIEWS: { key: keyof AdvancedViews; label: string; desc: string }[] = [
   { key: "exports", label: "Export", desc: "Download the JSON of every paper: reference, OpenAlex record, AI input and assessment" },
   { key: "testRuns", label: "Test runs", desc: "Assess the papers n times with one model and export all answers" },
+  { key: "runFiles", label: "Combine runs", desc: "Load test-run JSON files, remove or renumber results and download them as one file" },
   { key: "timeline", label: "Citation trajectory", desc: "Citations per year, from OpenAlex counts_by_year" },
   { key: "apiFields", label: "Raw indicator table", desc: "Unscored API fields for all sources (for power users)" },
 ]
@@ -74,10 +76,11 @@ export function AdvancedView({
           runner={research.runner}
         />
       )}
+      {views.runFiles && <RunFilesPanel />}
       {/* OpenAlex-only views leave out sources you described yourself */}
       {views.timeline && <Timeline items={(compareItems.length ? compareItems : items).filter((i) => i.work._sourcecheck.origin !== "manual").slice(0, compareItems.length ? 5 : 4)} usingSelection={compareItems.length > 0} />}
       {views.apiFields && <ApiFields items={items.filter((i) => i.work._sourcecheck.origin !== "manual")} />}
-      {!views.timeline && !views.apiFields && !views.exports && !views.testRuns && (
+      {!views.timeline && !views.apiFields && !views.exports && !views.testRuns && !views.runFiles && (
         <p className="text-muted-foreground py-10 text-center text-sm">No advanced views enabled.</p>
       )}
     </div>
