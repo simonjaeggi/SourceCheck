@@ -24,7 +24,9 @@ export type AssessMeta = { model?: string; prompt_version?: string; requested_mo
 export type AssessState =
   | { status: "loading" }
   | { status: "done"; assessment: AssessmentResponse; attempts: number; context: string; debug?: AssessDebug; meta?: AssessMeta; analysis?: string }
-  | { status: "error"; code: AssessErrorCode; message: string; debug?: AssessDebug; meta?: AssessMeta; retryAfter?: number }
+  | { status: "error"; code: AssessErrorCode; message: string; debug?: AssessDebug; meta?: AssessMeta; retryAfter?: number
+      /** the request never reached the server (no connection); the assessment itself did not fail */
+      network?: boolean }
 
 /** Why the thesis context cannot be sent yet, or null when it is fine. */
 export function contextProblem(context: string): string | null {
@@ -98,12 +100,18 @@ export async function requestAssessment(work: OpenAlexWork, context: string, mod
   const meta = (m: { model?: string; prompt_version?: string; reasoning_tokens?: number } = {}): AssessMeta => ({ ...m, ...(model ? { requested_model: model } : {}), ...(reasoning === undefined ? {} : { reasoning }), at, duration_ms: Date.now() - started })
   const check = AssessmentRequestSchema.safeParse(buildRequest(work, context))
   if (!check.success) return { status: "error", code: "invalid_request", message: ERROR_MESSAGES.invalid_request, meta: meta() }
+  let res: Response
+  try {
+    res = await fetch("/api/assess", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...check.data, ...(model ? { model } : {}), ...(prompt ? { prompt } : {}), ...(reasoning === undefined ? {} : { reasoning }) }) })
+  } catch {
+    return { status: "error", code: "upstream_error", message: "No connection to the server. Check your internet connection and try again.", meta: meta(), network: true }
+  }
   let body: any
   try {
-    const res = await fetch("/api/assess", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...check.data, ...(model ? { model } : {}), ...(prompt ? { prompt } : {}), ...(reasoning === undefined ? {} : { reasoning }) }) })
     body = await res.json()
   } catch {
-    return { status: "error", code: "upstream_error", message: ERROR_MESSAGES.upstream_error, meta: meta() }
+    // not JSON: a gateway error page, e.g. the function timed out
+    return { status: "error", code: res.status === 429 ? "rate_limited" : "upstream_error", message: ERROR_MESSAGES.upstream_error, meta: meta() }
   }
   // Present only when the server runs in development (or with ASSESS_DEBUG=1).
   const debug: AssessDebug | undefined = body?.debug && Array.isArray(body.debug.attempts) ? body.debug : undefined

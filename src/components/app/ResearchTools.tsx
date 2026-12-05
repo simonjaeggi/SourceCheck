@@ -194,7 +194,7 @@ export function TestRunPanel({
 
         <p className="text-muted-foreground text-xs">
           {calls} assessment{calls === 1 ? "" : "s"} ({picked.length} model{picked.length === 1 ? "" : "s"} × {runs} run{runs === 1 ? "" : "s"} × {papers.length} paper{papers.length === 1 ? "" : "s"}). Free models take about 20–60 s each, so expect roughly {fmt(calls * 35_000)}.
-          Rate limits pause the run and it continues by itself; the app's own limits are RATE_LIMIT_PER_MINUTE and RATE_LIMIT_PER_DAY, and OpenRouter caps free models per day too.
+          Rate limits and a lost connection pause the run and it continues by itself, and a server error is tried twice more; the app's own limits are RATE_LIMIT_PER_MINUTE and RATE_LIMIT_PER_DAY, and OpenRouter caps free models per day too.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -253,7 +253,7 @@ export function TestRunPanel({
               <p className="text-muted-foreground flex items-center gap-1.5 truncate">
                 <Loader2 className="size-3 shrink-0 animate-spin" />
                 {state.waitingUntil
-                  ? `Rate limited; continuing in ${fmt(Math.max(0, state.waitingUntil - now))}`
+                  ? `${state.waitReason === "offline" ? "Connection lost; trying again" : state.waitReason === "server" ? "Server error; trying again" : "Rate limited; continuing"} in ${fmt(Math.max(0, state.waitingUntil - now))}`
                   : `Run ${state.current.run} of ${state.config.runs} · ${short(state.current.model)}${state.config.models.length > 1 ? ` (model ${state.current.modelIndex} of ${state.config.models.length})` : ""} · paper ${state.current.paper} of ${state.works.length}: ${state.current.title}`}
                 {state.waitingUntil && (
                   <button type="button" className="text-foreground ml-1 shrink-0 underline underline-offset-2" onClick={runner.retryNow}>
