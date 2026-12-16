@@ -5,3 +5,6 @@ dist/
 .env*
 .vite/
 *.tsbuildinfo
+
+# paper and prompt drafts, kept local
+docs/

@@ -5,13 +5,13 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
 import { AssessmentResponseSchema, type AssessmentRequest, type AssessmentResponse } from "../src/lib/assessment"
-import { OUTPUT_SCHEMA, PaidModelError, UpstreamError, upstreamLimit, handleAssess, openRouterCaller, outputSchemaFor, parseModelOutput, type CallModel, type ModelTurn } from "../server/assess"
+import { DEFAULT_MODELS, OUTPUT_SCHEMA, PaidModelError, UpstreamError, upstreamLimit, handleAssess, openRouterCaller, outputSchemaFor, parseModelOutput, type CallModel, type ModelTurn } from "../server/assess"
 import { FEW_SHOT_EXAMPLES } from "../server/fewshot"
 import { PROMPT_SPECS } from "../server/prompt"
 import { AssessmentRequestSchema, RatingFirstResponseSchema } from "../src/lib/assessment"
 import { buildUserMessage } from "../server/prompt"
 import { checkRateLimit, num } from "../server/rateLimit"
-import { compatibleModels, handleModels, resetModelCache } from "../server/models"
+import { compatibleModels, defaultModels, handleModels, isAllowedModel, reasonsAlways, resetModelCache } from "../server/models"
 import { PROMPT_TEXTS } from "../server/prompt"
 import { PROMPTS } from "../src/lib/prompts"
 
@@ -387,6 +387,17 @@ const tests: [string, () => Promise<void>][] = [
     assert.equal(bad.status, 400)
   }],
 
+  ["reasoning switch: a model that always reasons reports reasoning on, even when asked for off", async () => {
+    const yes = async () => true
+    const s = () => stub({ ...turn(validOutput), tokens: { reasoning: 900 } })
+    const always = await (await handleAssess(post({ ...validInput, model: "vendor/thinker:free", reasoning: false }), { callModel: s().fn, rateLimit: allow, isAllowedModel: yes, reasonsAlways: yes })).json()
+    assert.equal(always.meta.reasoning, true)
+    const normal = await (await handleAssess(post({ ...validInput, model: "vendor/good:free", reasoning: false }), { callModel: s().fn, rateLimit: allow, isAllowedModel: yes, reasonsAlways: async () => false })).json()
+    assert.equal(normal.meta.reasoning, false)
+    const unset = await (await handleAssess(post(validInput), { callModel: s().fn, rateLimit: allow })).json()
+    assert.equal(unset.meta.reasoning, undefined)
+  }],
+
   ["prompts: chain-of-thought analysis reaches the API response", async () => {
     const s = stub(turn({ analysis: "1. The thesis asks ... 4. Overall: not usable.", ...validOutput }))
     const res = await handleAssess(post({ ...validInput, prompt: "cot-1" }), { callModel: s.fn, rateLimit: allow })
@@ -409,22 +420,59 @@ const tests: [string, () => Promise<void>][] = [
     assert.ok(Object.keys(PROMPT_SPECS).length === PROMPTS.length)
   }],
 
-  ["model list: only the offered models, while free and with structured outputs", async () => {
+  ["model list: free models with structured outputs; reasoning switchable or always on", async () => {
     resetModelCache()
+    const free = { prompt: "0", completion: "0" }
+    const ok = { supported_parameters: ["structured_outputs", "reasoning"], reasoning: { mandatory: false } }
     const data = [
-      { id: "particle-ai/particle-1:free", name: "Particle-1", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs", "response_format"] },
-      { id: "baidu/ernie-5.5-flash-preview:free", name: "ERNIE", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["response_format"] },
-      { id: "c/paid", name: "C", pricing: { prompt: "0.000001", completion: "0.000002" }, supported_parameters: ["structured_outputs"] },
-      { id: "openrouter/free", name: "Free router", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs"] },
-      { id: "a/other:free", name: "Other", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs"] },
-      { id: "nvidia/nemotron-3.5-super-vl:free", name: "Nemotron", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["structured_outputs"] },
+      { id: "particle-ai/particle-1:free", name: "Particle-1", pricing: free, ...ok },
+      { id: "baidu/ernie-5.5-flash-preview:free", name: "ERNIE", pricing: free, supported_parameters: ["response_format", "reasoning"], reasoning: { mandatory: false } },
+      { id: "meta/muse-ember-1.1:free", name: "Muse Ember", pricing: free, supported_parameters: ["structured_outputs", "reasoning"], reasoning: { mandatory: true } },
+      { id: "a/no-reasoning-info:free", name: "No info", pricing: free, supported_parameters: ["structured_outputs", "reasoning"] },
+      { id: "a/always-no-so:free", name: "Always, no structured outputs", pricing: free, supported_parameters: ["reasoning"], reasoning: { mandatory: true } },
+      { id: "a/no-reasoning-param:free", name: "No param", pricing: free, supported_parameters: ["structured_outputs"], reasoning: { mandatory: false } },
+      { id: "c/paid", name: "C", pricing: { prompt: "0.000001", completion: "0.000002" }, ...ok },
+      { id: "c/zero-price-not-free", name: "Zero", pricing: free, ...ok },
+      { id: "openrouter/free", name: "Free router", pricing: free, ...ok },
+      { id: "~a/latest:free", name: "Alias", pricing: free, ...ok },
+      { id: "nvidia/nemotron-3.5-super-vl:free", name: "NVIDIA: Nemotron", pricing: free, ...ok },
+      { id: "z/zeta:free", name: "Zeta", pricing: free, ...ok },
+      { id: "y/ypsilon:free", name: "Ypsilon", pricing: free, ...ok },
     ]
     const fetcher = (async () => Response.json({ data })) as unknown as typeof fetch
-    assert.deepEqual((await compatibleModels(fetcher)).map((m) => m.id), ["nvidia/nemotron-3.5-super-vl:free", "particle-ai/particle-1:free"])
-    const body = await (await handleModels(new Request("http://localhost/api/models"), { fetcher })).json()
-    assert.equal(body.ok, true)
-    assert.ok(Array.isArray(body.default) && body.default.length > 0)
-    resetModelCache()
+    // sorted by name; a model that always reasons is offered and marked
+    const list = await compatibleModels(fetcher)
+    assert.deepEqual(list.map((m) => m.id), ["meta/muse-ember-1.1:free", "nvidia/nemotron-3.5-super-vl:free", "particle-ai/particle-1:free", "y/ypsilon:free", "z/zeta:free"])
+    assert.deepEqual(list.filter((m) => m.reasoning_always).map((m) => m.id), ["meta/muse-ember-1.1:free"])
+    assert.equal(await isAllowedModel("z/zeta:free", fetcher), true)
+    assert.equal(await isAllowedModel("meta/muse-ember-1.1:free", fetcher), true)
+    assert.equal(await isAllowedModel("a/no-reasoning-info:free", fetcher), false)
+    assert.equal(await reasonsAlways("meta/muse-ember-1.1:free", fetcher), true)
+    assert.equal(await reasonsAlways("nvidia/nemotron-3.5-super-vl:free", fetcher), false)
+
+    const saved = process.env.OPENROUTER_MODEL
+    try {
+      delete process.env.OPENROUTER_MODEL
+      // DEFAULT_MODELS first while offered, then the others, at most three; never one that always reasons
+      assert.deepEqual(await defaultModels(fetcher), ["nvidia/nemotron-3.5-super-vl:free", "particle-ai/particle-1:free", "y/ypsilon:free"])
+      const body = await (await handleModels(new Request("http://localhost/api/models"), { fetcher })).json()
+      assert.equal(body.ok, true)
+      assert.deepEqual(body.default, ["nvidia/nemotron-3.5-super-vl:free", "particle-ai/particle-1:free", "y/ypsilon:free"])
+      // only models that always reason left: Default uses them rather than nothing
+      resetModelCache()
+      const onlyAlways = (async () => Response.json({ data: data.filter((m) => m.id === "meta/muse-ember-1.1:free") })) as unknown as typeof fetch
+      assert.deepEqual(await defaultModels(onlyAlways), ["meta/muse-ember-1.1:free"])
+      resetModelCache()
+      process.env.OPENROUTER_MODEL = "z/zeta:free"
+      assert.deepEqual(await defaultModels(fetcher), ["z/zeta:free"])
+      delete process.env.OPENROUTER_MODEL
+      resetModelCache()
+      const down = (async () => new Response("", { status: 503 })) as unknown as typeof fetch
+      assert.deepEqual(await defaultModels(down), DEFAULT_MODELS)
+    } finally {
+      if (saved) process.env.OPENROUTER_MODEL = saved; else delete process.env.OPENROUTER_MODEL
+      resetModelCache()
+    }
   }],
 
   ["injection: user text cannot close the <case> tag", async () => {

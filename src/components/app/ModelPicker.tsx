@@ -1,4 +1,5 @@
-import { Cpu } from "lucide-react"
+import { Cpu, Info } from "lucide-react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import type { ModelOption } from "@/lib/assessClient"
 
@@ -32,10 +33,42 @@ export function ModelPicker({
         {value && !known && <option value={value}>{value}</option>}
         {models.map((m) => (
           <option key={m.id} value={m.id}>
-            {m.name}
+            {m.name}{m.reasoning_always ? " · always reasons" : ""}
           </option>
         ))}
       </select>
     </label>
+  )
+}
+
+/** The rule behind the model list, and which models it gives right now. */
+export function ModelInfo({ models, defaults, className }: { models: ModelOption[]; defaults?: string[]; className?: string }) {
+  const name = (id: string) => (models.find((m) => m.id === id)?.name ?? id).replace(/\s*\(free\)$/i, "")
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" className={cn("text-muted-foreground hover:text-foreground inline-flex size-6 shrink-0 items-center justify-center rounded-md", className)} aria-label="Which models are offered">
+          <Info className="size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="flex max-w-sm flex-col gap-1.5 text-left text-balance">
+        <p>
+          Every free OpenRouter model that can answer in a fixed format (structured output). The list follows OpenRouter, so models come and go as free offers change.
+        </p>
+        {models.some((m) => m.reasoning_always) && (
+          <p>
+            Models marked &ldquo;always reasons&rdquo; can't switch reasoning off: the switch is greyed out for them, and their results count as reasoning on. Default
+            prefers models whose reasoning can be switched.
+          </p>
+        )}
+        <p>
+          {models.length
+            ? `Offered now: ${models.map((m) => name(m.id) + (m.reasoning_always ? " (always reasons)" : "")).join(", ")}.`
+            : "The model list is loading or could not be loaded."}
+          {defaults?.length ? ` Default tries ${defaults.map(name).join(", then ")}.` : ""}
+        </p>
+        <p>More under How it works.</p>
+      </TooltipContent>
+    </Tooltip>
   )
 }

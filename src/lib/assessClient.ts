@@ -18,7 +18,7 @@ import { peerReviewStatus } from "@/lib/scoring"
 
 /** What the server reported about a call, kept for exports. */
 export type AssessMeta = { model?: string; prompt_version?: string; requested_model?: string; at: string; duration_ms: number
-  /** whether the model was asked to reason before answering, and how many tokens it spent on that */
+  /** whether the model reasoned before answering (asked to, or a model that always does), and how many tokens it spent on that */
   reasoning?: boolean; reasoning_tokens?: number }
 
 export type AssessState =
@@ -121,6 +121,8 @@ export async function requestAssessment(work: OpenAlexWork, context: string, mod
     // Validate again on the client: the UI only ever renders a schema-valid assessment.
     const parsed = AssessmentResponseSchema.safeParse(body.assessment)
     const m = meta({ model: body.meta?.model, prompt_version: body.meta?.prompt_version, ...(typeof body.meta?.reasoning_tokens === "number" ? { reasoning_tokens: body.meta.reasoning_tokens } : {}) })
+    // the server says what really happened: a model that always reasons ignores "off"
+    if (typeof body.meta?.reasoning === "boolean") m.reasoning = body.meta.reasoning
     // the step-by-step analysis of the chain-of-thought prompt, if there is one
     const analysis = typeof body.analysis === "string" && body.analysis.trim() ? body.analysis.slice(0, LIMITS.analysis) : undefined
     if (parsed.success) return { status: "done", assessment: parsed.data, attempts: body.meta?.attempts ?? 1, context: context.trim(), debug, meta: m, ...(analysis ? { analysis } : {}) }
@@ -140,7 +142,8 @@ export async function requestAssessment(work: OpenAlexWork, context: string, mod
 
 // ── Models ───────────────────────────────────────────────────────────────────
 
-export type ModelOption = { id: string; name: string; context_length: number | null }
+/** reasoning_always: the model always reasons; the reasoning switch doesn't apply to it. */
+export type ModelOption = { id: string; name: string; context_length: number | null; reasoning_always?: boolean }
 
 /** Free OpenRouter models with structured outputs, from /api/models. */
 export async function fetchModels(): Promise<{ models: ModelOption[]; default: string[] } | null> {

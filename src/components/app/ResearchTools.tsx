@@ -10,6 +10,7 @@ import type { Unmatched } from "@/lib/lookup"
 import type { useTestRuns } from "@/lib/useTestRuns"
 import { Checkbox } from "@/components/ui/checkbox"
 import { PromptPicker } from "./PromptPicker"
+import { ModelInfo } from "./ModelPicker"
 import { ReasoningSwitch } from "@/components/app/ReasoningSwitch"
 import { promptLabel } from "@/lib/prompts"
 
@@ -103,6 +104,9 @@ export function TestRunPanel({
   useEffect(() => { if (!runModels.length && (model || defaults[0])) setRunModels([model || defaults[0]]) }, [model, defaults]) // eslint-disable-line react-hooks/exhaustive-deps
   /** ticked models that are still offered */
   const picked = models.filter((m) => runModels.includes(m.id)).map((m) => m.id)
+  /** ticked models that always reason, whatever the switch says */
+  const alwaysReasoning = models.filter((m) => picked.includes(m.id) && m.reasoning_always).map((m) => m.id)
+  const allAlways = picked.length > 0 && alwaysReasoning.length === picked.length
   const toggleModel = (id: string) => setRunModels((ms) => (ms.includes(id) ? ms.filter((m) => m !== id) : [...ms, id]))
   const short = (id: string) => (models.find((m) => m.id === id)?.name ?? id).replace(/\s*\(free\)$/i, "")
   const [runs, setRuns] = useState(5)
@@ -114,6 +118,7 @@ export function TestRunPanel({
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     if (!running) return
+    setNow(Date.now()) // the clock is stale from the last run until the first tick
     const t = setInterval(() => setNow(Date.now()), 500)
     return () => clearInterval(t)
   }, [running])
@@ -152,7 +157,7 @@ export function TestRunPanel({
       <CardContent className="flex flex-col gap-3 px-4">
         <fieldset className="flex flex-col gap-1.5" disabled={running}>
           <legend className="text-muted-foreground mb-1.5 flex w-full items-center justify-between text-xs">
-            <span>Models ({picked.length} of {models.length})</span>
+            <span className="inline-flex items-center gap-0.5">Models ({picked.length} of {models.length})<ModelInfo models={models} defaults={defaults} /></span>
             <span className="flex gap-2">
               <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" onClick={() => setRunModels(models.map((m) => m.id))}>All</button>
               <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" onClick={() => setRunModels([])}>None</button>
@@ -163,6 +168,7 @@ export function TestRunPanel({
               <label key={m.id} className="flex min-w-0 cursor-pointer items-center gap-2 py-0.5 text-sm" title={m.id}>
                 <Checkbox checked={runModels.includes(m.id)} onCheckedChange={() => toggleModel(m.id)} />
                 <span className="truncate">{short(m.id)}</span>
+                {m.reasoning_always && <span className="text-muted-foreground shrink-0 text-[11px]">always reasons</span>}
               </label>
             ))}
             {!models.length && <span className="text-muted-foreground text-xs">Loading the model list…</span>}
@@ -185,7 +191,7 @@ export function TestRunPanel({
             <span className="text-muted-foreground text-xs">Prompt</span>
             <PromptPicker value={runPrompt} onChange={setRunPrompt} disabled={running} className="h-8 text-sm" />
           </div>
-          <ReasoningSwitch value={runReasoning} onChange={setRunReasoning} disabled={running} className="self-end text-sm" />
+          <ReasoningSwitch value={runReasoning} onChange={setRunReasoning} disabled={running} locked={allAlways} className="self-end text-sm" />
           <label className="flex flex-col gap-1">
             <span className="text-muted-foreground text-xs">Papers</span>
             <select value={scope} disabled={running} onChange={(e) => setScope(e.target.value as "all" | "selected")} className="bg-background h-8 rounded-md border px-2 text-sm shadow-xs">
@@ -195,9 +201,14 @@ export function TestRunPanel({
           </label>
         </div>
 
+        {!runReasoning && alwaysReasoning.length > 0 && !allAlways && (
+          <p className="text-muted-foreground text-xs">
+            {alwaysReasoning.map(short).join(" and ")} always reason{alwaysReasoning.length === 1 ? "s" : ""}, so {alwaysReasoning.length === 1 ? "its" : "their"} results are run and recorded with reasoning on; the others run with it off.
+          </p>
+        )}
         <p className="text-muted-foreground text-xs">
           {calls} assessment{calls === 1 ? "" : "s"} ({picked.length} model{picked.length === 1 ? "" : "s"} × {runs} run{runs === 1 ? "" : "s"} × {papers.length} paper{papers.length === 1 ? "" : "s"}). Free models take about 20–60 s each, so expect roughly {fmt(calls * 35_000)}.
-          Rate limits and a lost connection pause the run and it continues by itself, and a server error is tried twice more; the app's own limits are RATE_LIMIT_PER_MINUTE and RATE_LIMIT_PER_DAY, and OpenRouter caps free models per day too.
+          When a model hits a rate limit of its own, its call moves to the end of the queue and the run goes on with the other models; it only waits when every remaining call is held up or the limit is shared (SourceCheck's own, OpenRouter's daily). A lost connection pauses the run and it continues by itself, and a server error is tried twice more; the app's own limits are RATE_LIMIT_PER_MINUTE and RATE_LIMIT_PER_DAY, and OpenRouter caps free models per day too.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -206,7 +217,7 @@ export function TestRunPanel({
               <Square />Stop
             </Button>
           ) : (
-            <Button size="sm" onClick={() => runner.start(papers, context, picked, runs, runPrompt, runReasoning)} disabled={!!startBlocked} title={startBlocked ?? undefined}>
+            <Button size="sm" onClick={() => runner.start(papers, context, picked, runs, runPrompt, allAlways || runReasoning)} disabled={!!startBlocked} title={startBlocked ?? undefined}>
               <Play />Start {calls} assessment{calls === 1 ? "" : "s"}
             </Button>
           )}
@@ -264,6 +275,14 @@ export function TestRunPanel({
                   </button>
                 )}
               </p>
+            )}
+            {running && !state.waitingUntil && state.resting.map((r) => (
+              <p key={r.model} className="text-muted-foreground truncate" title={r.model}>
+                {short(r.model)}: rate limit ({r.detail}); its calls moved to the end of the queue, back in {fmt(Math.max(0, r.until - now))}
+              </p>
+            ))}
+            {state.deferred > 0 && (
+              <p className="text-muted-foreground">{state.deferred} call{state.deferred === 1 ? "" : "s"} moved to the end of the queue by a rate limit so far.</p>
             )}
             {state.config.stop_reason && <p className="text-red-700 dark:text-red-300">{state.config.stop_reason}</p>}
             {perModel.length > 0 && (

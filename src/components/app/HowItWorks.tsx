@@ -9,6 +9,7 @@ import { PencilLine, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { TrafficLight, signalLabel } from "./TrafficLight"
 import { openIntro } from "./IntroWizard"
+import { fetchModels, type ModelOption } from "@/lib/assessClient"
 
 type Relation = NonNullable<ComponentProps<typeof ArcherElement>["relations"]>[number]
 
@@ -332,6 +333,32 @@ function Verdict() {
   )
 }
 
+/** The models the server offers right now, read the same way as the model picker. */
+function OfferedModels() {
+  const [list, setList] = useState<{ models: ModelOption[]; default: string[] } | null | undefined>(undefined)
+  useEffect(() => { fetchModels().then(setList) }, [])
+  const name = (id: string) => (list?.models.find((m) => m.id === id)?.name ?? id).replace(/\s*\(free\)$/i, "")
+  if (list === undefined) return <p className="text-muted-foreground text-sm">Loading the current list…</p>
+  if (!list?.models.length) return <p className="text-muted-foreground text-sm">The current list could not be loaded from OpenRouter.</p>
+  return (
+    <div className="bg-card rounded-xl border px-4 py-3 text-sm shadow-xs">
+      <p className="text-muted-foreground mb-1.5 text-xs">Offered right now</p>
+      <ul className="flex flex-col gap-1">
+        {list.models.map((m) => (
+          <li key={m.id} className="flex flex-wrap items-baseline gap-x-2">
+            <span className="font-medium">{name(m.id)}</span>
+            {m.reasoning_always && <span className="text-muted-foreground text-xs">always reasons</span>}
+            <code className="text-muted-foreground text-xs">{m.id}</code>
+          </li>
+        ))}
+      </ul>
+      {list.default.length > 0 && (
+        <p className="text-muted-foreground mt-2 text-xs">Default tries {list.default.map(name).join(", then ")}.</p>
+      )}
+    </div>
+  )
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -429,6 +456,18 @@ export function HowItWorks() {
         ]} />
       </Section>
 
+      <Section title="Which AI models you can pick">
+        <OfferedModels />
+        <Points items={[
+          <>The models come from <b className="text-foreground font-medium">OpenRouter</b>, a service that gives access to many AI models. SourceCheck uses only its free ones, so nothing costs money.</>,
+          <>A model is offered when it is free and can answer in a fixed format (<i>structured output</i>), which the app needs to read the ratings reliably.</>,
+          <>Most models let their reasoning be switched off. Some <b className="text-foreground font-medium">always reason</b>: they are marked as such, the Reasoning switch is greyed out when you pick one, and their results are recorded with reasoning on, also in a test run where the switch is off for the other models.</>,
+          "OpenRouter's free models change every few weeks. The list follows them by itself (checked every hour): new models that fit appear, and ones that are no longer free disappear.",
+          <><b className="text-foreground font-medium">Default</b> tries the offered models whose reasoning can be switched one after another, Nemotron first while it is offered, so a busy model doesn't stop you. Only if none can be switched does it use models that always reason. Picking one model uses only that one, which is what test runs need.</>,
+          "OpenRouter's free routers and model aliases (which pass a request on to some other model) are left out, so every result names the model that really answered.",
+        ]} />
+      </Section>
+
       <Section title="Edge cases">
         <p className="text-muted-foreground text-sm leading-relaxed">The diagrams show the usual path. These are the exceptions they leave out:</p>
         <Points items={[
@@ -444,8 +483,7 @@ export function HowItWorks() {
 
       <Section title="Good to know">
         <Points items={[
-          <>The model picker's <strong className="text-foreground">Default</strong> falls back to a second free model if the first is busy. Picking one model uses only that one, which is what test runs need.</>,
-          "Prompts are fixed in the app's code. The prompt picker only chooses between them, and the chosen one is recorded with every result.",
+          "Prompts are fixed in the app's code. The prompt picker only chooses between them, and the chosen one is recorded with every result. The default is few-shot with reasoning off.",
           "Free models are slow and rate limited. Test runs wait out limits and continue by themselves.",
         ]} />
       </Section>

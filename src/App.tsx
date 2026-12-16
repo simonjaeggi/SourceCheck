@@ -20,7 +20,7 @@ import { EXAMPLES, type Example } from "@/data/example"
 import type { OpenAlexWork } from "@/data/types"
 import { contextProblem, fetchModels, requestAssessment, type AssessState, type ModelOption } from "@/lib/assessClient"
 import { useTestRuns } from "@/lib/useTestRuns"
-import { ModelPicker } from "@/components/app/ModelPicker"
+import { ModelInfo, ModelPicker } from "@/components/app/ModelPicker"
 import { PromptPicker } from "@/components/app/PromptPicker"
 import { ReasoningSwitch } from "@/components/app/ReasoningSwitch"
 import { DEFAULT_PROMPT, PROMPTS } from "@/lib/prompts"
@@ -103,8 +103,8 @@ export default function App() {
     }
   })
   const setPrompt = (id: string) => { setPromptState(id); try { localStorage.setItem("sourcecheck-prompt", id) } catch { /* private mode */ } }
-  /** the model's hidden reasoning, on unless switched off in this browser */
-  const [reasoning, setReasoningState] = useState<boolean>(() => { try { return localStorage.getItem("sourcecheck-reasoning") !== "off" } catch { return true } })
+  /** the model's hidden reasoning, off unless switched on in this browser; a model that always reasons ignores it */
+  const [reasoning, setReasoningState] = useState<boolean>(() => { try { return localStorage.getItem("sourcecheck-reasoning") === "on" } catch { return false } })
   const setReasoning = (on: boolean) => { setReasoningState(on); try { localStorage.setItem("sourcecheck-reasoning", on ? "on" : "off") } catch { /* private mode */ } }
   const [modelList, setModelList] = useState<{ models: ModelOption[]; default: string[] }>({ models: [], default: [] })
   useEffect(() => {
@@ -619,8 +619,9 @@ export default function App() {
                         <div className="order-last flex w-full flex-wrap items-center gap-2 pl-7">
                           <span className="text-muted-foreground text-xs">Assess with</span>
                           <ModelPicker value={model} onChange={setModel} models={modelList.models} defaults={modelList.default} disabled={!!batch} className="max-w-64" />
+                          <ModelInfo models={modelList.models} defaults={modelList.default} className="-ml-1.5" />
                           <PromptPicker value={prompt} onChange={setPrompt} disabled={!!batch} className="max-w-52" />
-                          <ReasoningSwitch value={reasoning} onChange={setReasoning} disabled={!!batch} />
+                          <ReasoningSwitch value={reasoning} onChange={setReasoning} disabled={!!batch} locked={!!model && !!modelList.models.find((m) => m.id === model)?.reasoning_always} />
                         </div>
                         {counts.pending > 0 && (
                           <Button onClick={assessAll} disabled={!!batch || !!assessProblem}>

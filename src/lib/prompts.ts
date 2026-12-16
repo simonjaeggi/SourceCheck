@@ -16,7 +16,7 @@ export const PROMPTS = [
 ] as const
 
 export type PromptId = (typeof PROMPTS)[number]["id"]
-export const DEFAULT_PROMPT: PromptId = "v2.1"
+export const DEFAULT_PROMPT: PromptId = "fs-1"
 export const PROMPT_IDS = PROMPTS.map((p) => p.id) as [PromptId, ...PromptId[]]
 export const PromptIdSchema = z.enum(PROMPT_IDS)
 export const promptLabel = (id: string) => PROMPTS.find((p) => p.id === id)?.label ?? id

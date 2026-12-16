@@ -23,15 +23,16 @@ import {
 import { PROMPT_SPECS, PROMPT_VERSION, buildRepairMessage, buildUserMessage } from "./prompt.js"
 import { PromptIdSchema, type PromptId } from "../src/lib/prompts.js"
 import { checkRateLimit } from "./rateLimit.js"
-import { isAllowedModel } from "./models.js"
+import { defaultModels, isAllowedModel, reasonsAlways } from "./models.js"
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 /**
  * Free models only. Each must support structured outputs (json_schema) on OpenRouter.
  * The first is tried first; OpenRouter falls back to the next if it is down or rate limited.
- * Override with OPENROUTER_MODEL (comma-separated); every entry must be free.
+ * Override with OPENROUTER_MODEL (comma-separated); every entry must be free. Without it,
+ * "Default" uses the offered models (defaultModels in models.ts), these first.
  */
-export const DEFAULT_MODELS = ["nvidia/nemotron-3.5-super-vl:free", "baidu/ernie-5.5-flash-preview:free"]
+export const DEFAULT_MODELS = ["nvidia/nemotron-3.5-super-vl:free"]
 export const isFreeModel = (id: string) => id.endsWith(":free") || id === "openrouter/free"
 export const modelNames = () => {
   const env = process.env.OPENROUTER_MODEL?.split(",").map((m) => m.trim()).filter(Boolean)
@@ -302,7 +303,7 @@ const ModelIdSchema = z.string().max(120).regex(/^[\w.\-/:]+$/).optional()
 
 export async function handleAssess(
   request: Request,
-  deps: { callModel?: CallModel; rateLimit?: typeof checkRateLimit; isAllowedModel?: (id: string) => Promise<boolean> } = {}
+  deps: { callModel?: CallModel; rateLimit?: typeof checkRateLimit; isAllowedModel?: (id: string) => Promise<boolean>; reasonsAlways?: (id: string) => Promise<boolean> } = {}
 ): Promise<Response> {
   if (!sameOrigin(request)) return fail("forbidden_origin")
 
@@ -351,8 +352,12 @@ export async function handleAssess(
   const debug = debugEnabled() ? trace : undefined
   try {
     // A chosen model runs alone (no fallback), so repeated test runs really use that model.
-    const caller = deps.callModel ?? openRouterCaller(undefined, model.data ? [model.data] : modelNames(), promptId, reasoning.data)
-    if (model.data) trace.models_requested = [model.data]
+    const models = model.data ? [model.data] : deps.callModel ? modelNames() : await defaultModels()
+    // A model that always reasons gets no switch (it would be ignored or refused); its result says reasoning was on.
+    const always = !!model.data && (await (deps.reasonsAlways ?? (deps.callModel ? async () => false : reasonsAlways))(model.data))
+    const reasoningUsed = always ? true : reasoning.data
+    const caller = deps.callModel ?? openRouterCaller(undefined, models, promptId, always ? undefined : reasoning.data)
+    trace.models_requested = models
     const { assessment, analysis, attempts, model: answered } = await runAssessment(input.data, caller, undefined, trace, promptId)
     // Reported by the provider, over all attempts; shows whether the switch was obeyed.
     const reasoningTokens = trace.attempts.map((a) => a.tokens?.reasoning).filter((n): n is number => n != null)
@@ -364,6 +369,7 @@ export async function handleAssess(
         model: answered ?? model.data ?? modelName(),
         prompt_version: promptId,
         attempts,
+        ...(reasoningUsed === undefined ? {} : { reasoning: reasoningUsed }),
         ...(reasoningTokens.length ? { reasoning_tokens: reasoningTokens.reduce((a, b) => a + b, 0) } : {}),
       },
       ...(debug ? { debug } : {}),
