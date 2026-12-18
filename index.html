@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SourceCheck</title>
     <!-- App icon from the generator at design.jaeggisimon.ch (letter "s", indigo preset). -->
-    <link rel="icon" type="image/svg+xml" href="https://design.jaeggisimon.ch/api/icons/favicon.svg?letter=s&amp;preset=indigo" />
+    <link rel="icon" type="image/svg+xml" href="https://design.jaeggisimon.ch/api/v1/icons/favicon.svg?letter=s&amp;preset=indigo" />
     <!-- Shared colour palettes; a change on design.jaeggisimon.ch reaches this app within ~5 minutes. -->
-    <link rel="stylesheet" href="https://design.jaeggisimon.ch/api/palettes.css" crossorigin="anonymous" />
+    <link rel="stylesheet" href="https://design.jaeggisimon.ch/api/v1/palettes.css" crossorigin="anonymous" />
     <script>
       // Sets data-palette and data-mode before first paint (same storage format as the design site).
       // The palette ids are read from the imported stylesheet itself, so nothing is hardcoded here.
@@ -15,7 +15,7 @@
         var K = "design-theme", d = document.documentElement, s = {}, ids = []
         for (var i = 0; i < document.styleSheets.length; i++) {
           var sh = document.styleSheets[i]
-          if (!sh.href || sh.href.indexOf("/api/palettes.css") < 0) continue
+          if (!sh.href || sh.href.indexOf("/api/v1/palettes.css") < 0) continue
           try {
             for (var j = 0; j < sh.cssRules.length; j++) {
               var m = /data-palette="([a-z0-9-]+)"/.exec(sh.cssRules[j].selectorText || "")

@@ -416,7 +416,7 @@ export default function App() {
 
         <header className="bg-card/70 sticky top-0 z-40 border-b backdrop-blur-md">
           <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-3 px-4">
-            <img src="https://design.jaeggisimon.ch/api/icons/icon.svg?letter=s&preset=indigo" alt="" className="size-8" />
+            <img src="https://design.jaeggisimon.ch/api/v1/icons/icon.svg?letter=s&preset=indigo" alt="" className="size-8" />
             <div className="leading-tight">
               <p className="font-semibold tracking-tight">SourceCheck</p>
               <p className="text-muted-foreground hidden text-xs sm:block">Evaluate the references in your paper</p>

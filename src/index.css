@@ -4,7 +4,7 @@
 @custom-variant dark (&:is([data-mode="dark"] *));
 
 /*
- * All colours come from the shared palettes (design.jaeggisimon.ch/api/palettes.css, linked in
+ * All colours come from the shared palettes (design.jaeggisimon.ch/api/v1/palettes.css, linked in
  * index.html), which define --bg, --ink, --muted, --faint, --line, --hover, --field, --red,
  * --purple, --green, --on-red and --on-purple per data-palette and data-mode.
  */

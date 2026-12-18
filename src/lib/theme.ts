@@ -1,5 +1,5 @@
 /**
- * Colours come from the shared palettes at design.jaeggisimon.ch (/api/palettes.css,
+ * Colours come from the shared palettes at design.jaeggisimon.ch (/api/v1/palettes.css,
  * loaded in index.html). A palette applies through data-palette and data-mode on <html>;
  * the boot script in index.html sets both before first paint. This module lets the UI
  * read and change the choice, stored per browser under the same key the design site uses.
