@@ -1,0 +1,7 @@
+# Not a monorepo: this file only holds pnpm settings.
+
+# Supply chain: don't install a version published less than a day ago (minutes).
+minimumReleaseAge: 1440
+# Our own packages are exempt, so a fresh platform release can be used right away.
+minimumReleaseAgeExclude:
+  - "@bottomstearablesesameremover/*"

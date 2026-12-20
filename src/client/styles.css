@@ -1,0 +1,31 @@
+/* Colours, fonts and radii come from @bottomstearablesesameremover/tokens: Design's palettes (light and dark), their
+   Tailwind classes (bg-field, text-ink, …) and shadcn/ui's names for them (text-muted-foreground, …). Never hex.
+   The theme script in index.html (vite.config.ts) picks the palette and mode. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@bottomstearablesesameremover/tokens/palettes.css";
+@import "@bottomstearablesesameremover/tokens/tailwind.css";
+@import "@bottomstearablesesameremover/tokens/shadcn.css";
+
+:root {
+  --primary: var(--purple);
+  --primary-foreground: var(--on-purple);
+  --ring: var(--purple);
+  /* the traffic light */
+  --signal-green: var(--green);
+  --signal-amber: var(--amber);
+  --signal-red: var(--red);
+  --chart-5: color-mix(in oklch, var(--purple) 45%, var(--green));
+}
+
+@theme inline {
+  --color-signal-green: var(--signal-green);
+  --color-signal-amber: var(--signal-amber);
+  --color-signal-red: var(--signal-red);
+}
+
+@layer base {
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}

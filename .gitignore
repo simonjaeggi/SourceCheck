@@ -1,10 +1,11 @@
-node_modules/
-dist/
-.DS_Store
-*.log
-.env*
-.vite/
+node_modules
+dist
+.vercel
 *.tsbuildinfo
+*.log
+.DS_Store
+.env*
+!.env.example
 
 # paper and prompt drafts, kept local
 docs/

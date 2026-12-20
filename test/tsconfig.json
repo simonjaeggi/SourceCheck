@@ -1,0 +1,6 @@
+{
+  // Tests read answers and fixtures they know the shape of, so list items needn't be checked one by one.
+  "extends": "../tsconfig.server.json",
+  "compilerOptions": { "noUncheckedIndexedAccess": false },
+  "include": [".", "../src/server", "../src/shared"]
+}

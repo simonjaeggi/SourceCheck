@@ -1,33 +1,39 @@
-# SourceCheck prototype (layout v0.1)
+# SourceCheck
 
-Clickable layout for the Seminar Prompt Engineering project: paste references + context, get a scored source list.
-"Analyze sources" looks each reference up in OpenAlex through `/api/lookup`. "Load example" fills in the gold-standard sources (Thesis A: sources 1–5, Thesis B: sources 6–10, each with its own thesis context) or a demo list.
-The AI assessment (detail sheet → "Assess with AI") calls an LLM via OpenRouter through `/api/assess`, with the OpenAlex facts in the prompt.
+Paste a reference list and some context about your paper, and get every source looked up and rated.
+"Analyze sources" looks each reference up in OpenAlex (`/api/lookup`). "Load example" fills in the gold-standard sources
+(Thesis A: sources 1–5, Thesis B: sources 6–10, each with its own thesis context) or a demo list. "Assess" has an LLM rate
+a source through OpenRouter (`/api/assess`), with the OpenAlex facts in the prompt.
 
-Stack: React 19, Vite, Tailwind CSS v4, shadcn/ui (new-york style, components in `src/components/ui`), Recharts.
+One page (React 19, Vite, Tailwind 4, shadcn/ui, Recharts) and a small API (Hono, zod). No database, no accounts: what you
+enter stays in the browser tab. Colours come from `@bottomstearablesesameremover/tokens`, API basics from `…/api-kit`.
 
 ## Run
-    npm install
-    npm run dev            # local dev server
-    npm run build          # normal build to dist/
-    npm run build:single   # one self-contained dist/index.html (no AI assessment: it needs the API route)
-    npx tsx scripts/test-assess.ts   # offline tests for /api/assess (stubbed model, no cost)
-    npx tsx scripts/test-lookup.ts   # offline tests for /api/lookup (stubbed OpenAlex) and the exports
-    npx tsx scripts/test-bibtex.ts   # offline tests for the BibTeX/BibLaTeX input
 
-## AI assessment and deployment
-One Vercel project: the Vite build is the static site, and `api/assess.ts`, `api/lookup.ts` and `api/models.ts` become serverless functions next to it.
-Set these in Vercel → Project → Settings → Environment Variables (locally: `.env.local`, which `npm run dev` reads):
+```bash
+pnpm install
+pnpm dev          # pages on http://localhost:5173, API behind /api; settings from .env.local
+pnpm test         # offline: model and OpenAlex are stubbed, no cost
+pnpm typecheck
+pnpm lint         # pnpm format fixes what it can
+pnpm build        # dist/client and dist/server
+pnpm start        # the built server, serving the built pages
+```
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `OPENROUTER_API_KEY` | yes | OpenRouter API key. Without it the UI shows "not set up". |
-| `OPENALEX_API_KEY` | strongly recommended | Free key from openalex.org/settings/api ($1/day of credit, about 1,000 title searches). Without it every request shares an anonymous budget per IP and title searches get throttled quickly; on Vercel that IP is shared with other projects. |
-| `OPENROUTER_MODEL` | no | Free OpenRouter model id(s), comma-separated in fallback order. If unset, "Default" uses the offered models (see Model picker), `nvidia/nemotron-3.5-super-vl:free` first while it is offered, at most three. Must end in `:free` (or be `openrouter/free`) and support structured outputs; anything else is refused. |
-| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | for real rate limits | Set automatically when you add Upstash Redis from the Vercel Marketplace. Without them limits are per instance only. |
-| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_PER_DAY` / `GLOBAL_LIMIT_PER_DAY` | no | AI assessment. Defaults 5 / 40 per IP, 300 in total per day. Raise them for long test runs, or set `0` (or `off`) to turn a limit off. Unset or invalid values use the default. |
-| `ASSESS_DEBUG` | no | `1` sends the dev panel data (raw LLM output, zod issues, repair prompts) in production too. On by default in `npm run dev`, off in production. |
-| `LOOKUP_LIMIT_PER_MINUTE` / `LOOKUP_LIMIT_PER_DAY` | no | OpenAlex lookup. Defaults 6 / 60 per IP; `0` or `off` turns a limit off. |
+## Deployment
+
+One Vercel project: `pnpm build:vercel` writes `.vercel/output`, with the pages as static files and the API as one function.
+Set these in Vercel → Project → Settings → Environment Variables (locally: `.env.local`, see `.env.example`):
+
+| Variable                                                                | Required             | Purpose                                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENROUTER_API_KEY`                                                    | yes                  | OpenRouter API key. Without it the UI shows "not set up".                                                                                                                                                                                                                                                             |
+| `OPENALEX_API_KEY`                                                      | strongly recommended | Free key from openalex.org/settings/api ($1/day of credit, about 1,000 title searches). Without it every request shares an anonymous budget per IP and title searches get throttled quickly; on Vercel that IP is shared with other projects.                                                                         |
+| `OPENROUTER_MODEL`                                                      | no                   | Free OpenRouter model id(s), comma-separated in fallback order. If unset, "Default" uses the offered models (see Model picker), `nvidia/nemotron-3.5-super-vl:free` first while it is offered, at most three. Must end in `:free` (or be `openrouter/free`) and support structured outputs; anything else is refused. |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN`                                  | for real rate limits | Set automatically when you add Upstash Redis from the Vercel Marketplace. Without them limits are per instance only.                                                                                                                                                                                                  |
+| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_PER_DAY` / `GLOBAL_LIMIT_PER_DAY` | no                   | AI assessment. Defaults 5 / 40 per IP, 300 in total per day. Raise them for long test runs, or set `0` (or `off`) to turn a limit off. Unset or invalid values use the default.                                                                                                                                       |
+| `ASSESS_DEBUG`                                                          | no                   | `1` sends the dev panel data (raw LLM output, zod issues, repair prompts) in production too. On by default in `pnpm dev`, off in production.                                                                                                                                                                          |
+| `LOOKUP_LIMIT_PER_MINUTE` / `LOOKUP_LIMIT_PER_DAY`                      | no                   | OpenAlex lookup. Defaults 6 / 60 per IP; `0` or `off` turns a limit off.                                                                                                                                                                                                                                              |
 
 How a lookup works (plain code, no AI): references with a DOI are fetched in one batch (`/works?filter=doi:…`);
 the rest are searched by title (`/works?search=…`) and only accepted when the found title matches the reference
@@ -46,22 +52,21 @@ The model must return JSON matching `AssessmentResponseSchema` (strict zod); if 
 to it, at most twice (3 model calls in total). After that the UI shows an error.
 
 ## Where things live
-- `src/data/types.ts`       the source record (OpenAlex /works fields + SourceCheck fields)
-- `src/data/example.ts`     example input for "Load example"
-- `src/lib/scoring.ts`      eight rubric criteria; score and light from the AI assessment
-- `src/lib/assessClient.ts` builds the assessment request from a source and the thesis context
-- `src/lib/assessment.ts`   request/response DTOs (strict zod), limits, error codes, shared by UI and API
-- `server/prompt.ts`        system prompt v2 (expert form v2) and message builders
-- `server/assess.ts`        /api/assess handler: validation, rate limit, model call, repair loop
-- `server/openalex.ts`      OpenAlex client: DOI batch, title search + match check, authors, abstract
-- `server/lookup.ts`        /api/lookup handler: validation, rate limit, lookup
-- `src/lib/lookup.ts`       lookup request/response DTOs and limits
-- `server/models.ts`        /api/models: the models offered in the picker, read from OpenRouter; a model chosen in the UI must be on that list
-- `api/assess.ts`, `api/lookup.ts`, `api/models.ts`   Vercel function entry points
-- `src/components/app/`     traffic light, source list, detail sheet, compare, advanced views
-- `src/App.tsx`             page layout
+
+- `src/shared/` used by pages and API: the zod schemas of every request and answer (`assessment.ts`, `lookup.ts`,
+  `models.ts`, `work.ts`), prompt ids (`prompts.ts`), scoring, reference and BibTeX input, exports
+- `src/server/app.ts` the Hono app; `main.ts` runs it on Node, `vercel.ts` as the Vercel Function
+- `src/server/features/lookup/` `/api/lookup`; `openalex.ts` is the OpenAlex client (DOI batch, title search, match check)
+- `src/server/features/assess/` `/api/assess`; `service.ts` the model call and repair loop, `prompt.ts` the prompts,
+  `fewshot.ts` the worked examples
+- `src/server/features/models/` `/api/models`: the models offered in the picker, read from OpenRouter; a model chosen in
+  the UI must be on that list
+- `src/server/lib/` same-site check, body limit, rate limit
+- `src/client/App.tsx` page layout; `components/app/` the app's parts, `components/ui/` shadcn components
+- `test/` offline tests; `scripts/check_run.py` checks an exported test run
 
 ## Data sources
+
 - In use: OpenAlex (cited_by_count, fwci, citation_normalized_percentile, is_retracted, primary_location.source, open_access, authors' h-index, abstract)
 - Possible later: Semantic Scholar Graph API (influentialCitationCount, publicationTypes, tldr)
 - Crossref: publisher metadata (ACM has no public metadata API of its own; its DOIs are in Crossref)
@@ -70,16 +75,16 @@ to it, at most twice (3 model calls in total). After that the UI shows an error.
 
 - **Model picker** (next to "Assess all"): "Default" uses `OPENROUTER_MODEL` with fallback; any other entry runs that one free model only, with no fallback. The list follows OpenRouter as its free models change (refreshed hourly): every free model with structured outputs whose reasoning can be switched off or is always on (`reasoning.mandatory` false or true in OpenRouter's model list). A model that always reasons is marked "always reasons": the reasoning switch is greyed out for it, the server sends it no switch, and its results record reasoning on (also in a test run where the switch is off for the other models). "Default" uses only models whose reasoning can be switched, and models that always reason only if there are none. Routers and aliases (`openrouter/free`, ids starting with `~`) are left out, so a test run records the model it really used.
 - **Reasoning switch** (next to the prompt picker, and in Test runs): turns the model's hidden reasoning before its answer on or off (default off; a model that always reasons shows it on and greyed out). The setting and the reasoning tokens the provider reports are in every export, so you can check that "off" was obeyed.
-- **Prompt picker** (next to the model picker, and in Test runs): chooses which assessment prompt is used. The prompts are defined in code only: ids and labels in `src/lib/prompts.ts`, texts and answer formats in `PROMPT_SPECS` in `server/prompt.ts`. The browser sends just the id, and the server rejects unknown ids, so prompts cannot be edited or injected from the page. To add one, add its id there and its spec here; TypeScript fails until both exist. The id is recorded as `prompt_version` in every result and export. The default is `fs-1` (few-shot), with reasoning off; a choice made in the browser is remembered there.
+- **Prompt picker** (next to the model picker, and in Test runs): chooses which assessment prompt is used. The prompts are defined in code only: ids and labels in `src/shared/prompts.ts`, texts and answer formats in `PROMPT_SPECS` in `src/server/features/assess/prompt.ts`. The browser sends just the id, and the server rejects unknown ids, so prompts cannot be edited or injected from the page. To add one, add its id there and its spec here; TypeScript fails until both exist. The id is recorded as `prompt_version` in every result and export. The default is `fs-1` (few-shot), with reasoning off; a choice made in the browser is remembered there.
 
   Four prompts, all sharing the same core (what the model receives, how to judge, the scale, the eight criteria with their anchors from expert form v2, the overall rating); only the technique differs:
 
-  | id | Technique | Answer per criterion |
-  |---|---|---|
-  | `v2.1` | the original: reason first, then rating (a light chain of thought) | reason, rating |
-  | `zs-1` | zero-shot: no examples, no reasoning step | rating, reason |
+  | id      | Technique                                                                                          | Answer per criterion                |
+  | ------- | -------------------------------------------------------------------------------------------------- | ----------------------------------- |
+  | `v2.1`  | the original: reason first, then rating (a light chain of thought)                                 | reason, rating                      |
+  | `zs-1`  | zero-shot: no examples, no reasoning step                                                          | rating, reason                      |
   | `cot-1` | chain of thought: a step-by-step `analysis` before any rating; kept with the result and in exports | analysis first, then reason, rating |
-  | `fs-1` | few-shot: `zs-1` plus three fictional worked examples (`server/fewshot.ts`) | rating, reason |
+  | `fs-1`  | few-shot: `zs-1` plus three fictional worked examples (`src/server/features/assess/fewshot.ts`)    | rating, reason                      |
 
   The few-shot examples are provisional: whether they stay as they are is still being investigated, so few-shot results may not be comparable across versions.
 
@@ -114,4 +119,3 @@ Keys: title, use, type, venue, authors, year, peer review, venue metric, citatio
 ## Intro and guide
 
 On the first visit in a browser, a short spotlight tour highlights the main parts of the page one by one (references, thesis context, Analyze, results, Advanced, How it works). It is remembered in localStorage (`sourcecheck-intro-seen`) and can be reopened from **Show the intro** on the How it works page (`#how-it-works`), which explains the matching rules, details and traffic light in diagrams.
-
