@@ -1,0 +1,4 @@
+{
+  "extends": "@bottomstearablesesameremover/config/tsconfig.node.json",
+  "include": ["src/server", "src/shared", "scripts", "vite.config.ts", "vitest.config.ts"]
+}

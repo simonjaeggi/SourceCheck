@@ -1,51 +1,39 @@
-import path from "path"
-import { defineConfig, loadEnv, type Plugin } from "vite"
-import react from "@vitejs/plugin-react"
-import tailwindcss from "@tailwindcss/vite"
-import { viteSingleFile } from "vite-plugin-singlefile"
+import { themeScript } from "@bottomstearablesesameremover/tokens";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig, type Plugin } from "vite";
 
-/**
- * Dev only: serves POST /api/assess and /api/lookup from server/, the same handlers
- * the Vercel functions in api/ use. Reads OPENROUTER_API_KEY etc. from .env.local.
- */
-const DEV_ROUTES = {
-  "/api/assess": ["/server/assess.ts", "handleAssess", "POST"],
-  "/api/lookup": ["/server/lookup.ts", "handleLookup", "POST"],
-  "/api/models": ["/server/models.ts", "handleModels", "GET"],
-} as const
+/** Puts the saved palette and light/dark mode on <html> before the first paint (choice kept in this browser). */
+const theme = (): Plugin => ({
+  name: "theme-script",
+  transformIndexHtml: () => [
+    // the key SourceCheck has always used, so earlier choices stay
+    { tag: "script", children: themeScript({ storageKey: "design-theme" }), injectTo: "head-prepend" },
+  ],
+});
 
-function devApi(): Plugin {
-  return {
-    name: "sourcecheck-dev-api",
-    apply: "serve",
-    configureServer(server) {
-      Object.assign(process.env, loadEnv("development", process.cwd(), ""))
-      for (const [route, [file, handler, method]] of Object.entries(DEV_ROUTES))
-      server.middlewares.use(route, async (req, res) => {
-        const chunks: Buffer[] = []
-        for await (const c of req) chunks.push(c as Buffer)
-        const request = new Request(`http://${req.headers.host}${req.originalUrl ?? req.url}`, {
-          method: req.method,
-          headers: req.headers as Record<string, string>,
-          body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
-        })
-        if (req.method !== method) {
-          res.statusCode = 405
-          res.end()
-          return
-        }
-        const mod = await server.ssrLoadModule(file)
-        const response: Response = await mod[handler](request)
-        res.statusCode = response.status
-        response.headers.forEach((v, k) => res.setHeader(k, v))
-        res.end(Buffer.from(await response.arrayBuffer()))
-      })
-    },
-  }
-}
-
-// `npm run build:single` inlines everything into one self-contained index.html
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), devApi(), ...(mode === "single" ? [viteSingleFile()] : [])],
-  resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
-}))
+// Two builds from one config:
+// - `vite build`: the pages → dist/client (static files).
+// - `vite build --ssr`: the server → dist/server, one self-contained bundle per entry, so it runs with plain `node`
+//   and as a Vercel Function without node_modules.
+export default defineConfig(({ isSsrBuild }) =>
+  isSsrBuild
+    ? {
+        build: {
+          ssr: true,
+          outDir: "dist/server",
+          target: "node26",
+          rolldownOptions: { input: { main: "src/server/main.ts", vercel: "src/server/vercel.ts" } },
+        },
+        ssr: { noExternal: true, target: "node" },
+      }
+    : {
+        plugins: [react(), tailwindcss(), theme()],
+        resolve: { tsconfigPaths: true }, // "@/…" is src/client/… (tsconfig.json), as shadcn expects
+        build: { outDir: "dist/client" },
+        server: {
+          // the browser's Host stays, so the API's same-site check (lib/guard.ts) works as it does live
+          proxy: { "/api": { target: `http://localhost:${process.env.API_PORT ?? 3000}`, changeOrigin: false } },
+        },
+      },
+);

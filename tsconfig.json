@@ -1,15 +1,10 @@
 {
+  "extends": "@bottomstearablesesameremover/config/tsconfig.vite.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "types": ["node"],
-    "paths": { "@/*": ["./src/*"] }
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@/*": ["./src/client/*"]
+    }
   },
-  "include": ["src", "server", "api", "scripts"]
+  "include": ["src/client"]
 }
